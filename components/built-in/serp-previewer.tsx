@@ -47,7 +47,7 @@ function OgImage({ src, className }: { src: string; className?: string }) {
 export function SerpPreviewer() {
   const [title, setTitle] = useState('DesignIndex — The curated toolbox for designers')
   const [description, setDescription] = useState(
-    'Over 1,300 hand-picked tools for designers across 28 categories: design apps, AI, typography, color, icons, mockups, SEO and more.',
+    'Over 1,355 hand-picked tools for designers across 28 categories: design apps, AI, typography, color, icons, mockups, SEO and more.',
   )
   const [url, setUrl] = useState('https://designindex.studio/tools')
   const [image, setImage] = useState('')

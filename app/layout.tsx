@@ -10,13 +10,13 @@ const _geistMono = Geist_Mono({ subsets: ['latin'] })
 export const metadata: Metadata = {
   title: 'DesignIndex — The curated toolbox for designers',
   description:
-    'Over 1,300 hand-picked tools and resources for designers across 28 categories: design apps, AI, inspiration, UX, typography, color, icons, mockups, motion, web builders, SEO, learning and more.',
+    'Over 1,355 hand-picked tools and resources for designers across 28 categories: design apps, AI, inspiration, UX, typography, color, icons, mockups, motion, web builders, SEO, learning and more.',
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://designindex.studio'),
   alternates: { canonical: '/' },
   openGraph: {
     title: 'DesignIndex — The curated toolbox for designers',
     description:
-      'Over 1,300 hand-picked tools and resources for designers across 28 categories.',
+      'Over 1,355 hand-picked tools and resources for designers across 28 categories.',
     siteName: 'DesignIndex',
     type: 'website',
   },
