@@ -29,8 +29,8 @@ export function FilterBar({ pricing, onPricingChange, sort, onSortChange }: Filt
               aria-pressed={isActive}
               onClick={() => onPricingChange(option)}
               className={cn(
-                'h-7 shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm transition-colors',
-                isActive ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+                'h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-sm transition-[color,background-color,transform] motion-safe:active:scale-[0.97] pointer-coarse:h-9',
+                isActive ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {option ?? 'Any price'}
@@ -44,7 +44,7 @@ export function FilterBar({ pricing, onPricingChange, sort, onSortChange }: Filt
         <select
           value={sort}
           onChange={(event) => onSortChange(event.target.value as SortOrder)}
-          className="h-8 rounded-md border bg-background px-2 text-sm text-foreground outline-none focus:border-brand"
+          className="h-8 rounded-md border bg-background px-2 text-base text-foreground focus:border-brand sm:text-sm pointer-coarse:h-9"
         >
           <option value="featured">Featured</option>
           <option value="newest">Newest</option>

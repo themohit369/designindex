@@ -44,9 +44,14 @@ import { ThemeToggle } from '@/components/site-header'
 // and analytics.
 
 const DEMO_EMAIL = 'demo@designindex.studio'
-const DEMO_PASSWORD = 'demo123'
+// Demo login exists for local dev only. In production the value is empty
+// (and the server never selects demo mode there), so no shipped password
+// can open the live dashboard if the Supabase env ever goes missing.
+const DEMO_PASSWORD = process.env.NODE_ENV === 'production' ? '' : 'demo123'
 const SESSION_KEY = 'designindex-dashboard-session'
 const DATA_KEY = 'designindex-dashboard-demo-data'
+const LINK_OFFSET_KEY = 'designindex-link-check-offset'
+const SETTINGS_KEY = 'designindex-dashboard-settings'
 
 const PRICINGS: Pricing[] = ['Free', 'Freemium', 'Paid', 'Open Source', 'Free + Paid', 'Free Trial']
 
@@ -70,15 +75,16 @@ type Tab =
 const TABS: { id: Tab; label: string; icon: typeof LayoutGrid }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutGrid },
   { id: 'tools', label: 'Tools', icon: Wrench },
+  { id: 'add-tool', label: 'Add tool', icon: Plus },
   { id: 'featured', label: 'Featured', icon: Star },
   { id: 'categories', label: 'Categories', icon: FolderOpen },
-  { id: 'jobs', label: 'Jobs & Portals', icon: Briefcase },
+  { id: 'jobs', label: 'Jobs & portals', icon: Briefcase },
   { id: 'blog', label: 'Blog', icon: FileText },
   { id: 'media', label: 'Media', icon: ImageIcon },
   { id: 'newsletter', label: 'Newsletter', icon: Mail },
   { id: 'submissions', label: 'Submissions', icon: Inbox },
-  { id: 'import-export', label: 'Import / Export', icon: Upload },
-  { id: 'link-checker', label: 'Link Checker', icon: Link2 },
+  { id: 'import-export', label: 'Import / export', icon: Upload },
+  { id: 'link-checker', label: 'Link checker', icon: Link2 },
   { id: 'automations', label: 'Automations', icon: Clock },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -95,12 +101,15 @@ function ProgressBar({ progress }: { progress: CheckProgress }) {
     <div>
       <div className="flex items-center justify-between gap-3 text-sm">
         <span className="font-medium">{progress.label}</span>
-        <span className="font-mono text-xs text-muted-foreground">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground" aria-live="polite">
           {progress.done.toLocaleString()} / {progress.total.toLocaleString()} · {pct}%
         </span>
       </div>
       <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={progress.label}>
-        <div className="h-full rounded-full bg-brand transition-all duration-300" style={{ width: `${pct}%` }} />
+        <div
+          className="h-full w-full origin-left rounded-full bg-brand transition-transform duration-300"
+          style={{ transform: `scaleX(${pct / 100})` }}
+        />
       </div>
     </div>
   )
@@ -136,6 +145,52 @@ function safeHost(url: string) {
   }
 }
 
+// Proper CSV parsing: quoted cells may contain commas, quotes ("") and
+// newlines, so an exported file re-imports cleanly.
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { cell += '"'; i++ } else quoted = false
+      } else cell += ch
+    } else if (ch === '"' && cell === '') {
+      quoted = true
+    } else if (ch === ',') {
+      row.push(cell); cell = ''
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++
+      row.push(cell); cell = ''
+      rows.push(row); row = []
+    } else cell += ch
+  }
+  if (cell !== '' || row.length > 0) { row.push(cell); rows.push(row) }
+  return rows.filter((r) => r.some((c) => c.trim() !== ''))
+}
+
+// The featured flag on each tool is the source of truth; featuredOrder is
+// only the shortlist order. Re-derive the order whenever tools change so
+// the Tools checkbox and the Featured tab can never disagree.
+function syncFeaturedOrder(order: string[], tools: Tool[]): string[] {
+  const featured = new Set(tools.filter((t) => t.featured).map((t) => t.slug))
+  const kept = order.filter((slug) => featured.has(slug))
+  for (const t of tools) if (t.featured && !kept.includes(t.slug)) kept.push(t.slug)
+  return kept
+}
+
+// Which featured tools the homepage shows today: alphabetical pool,
+// rotating daily, 6 at a time (mirrors components/directory.tsx).
+function todaysFeatured(tools: Tool[]): Tool[] {
+  const picks = tools.filter((t) => t.featured).sort((a, b) => a.name.localeCompare(b.name))
+  if (picks.length <= 6) return picks
+  const start = Math.floor(Date.now() / 86_400_000) % picks.length
+  return [...picks.slice(start), ...picks.slice(0, start)].slice(0, 6)
+}
+
 function Logo() {
   return (
     <span className="flex items-center gap-2 text-base font-semibold tracking-tight">
@@ -143,20 +198,22 @@ function Logo() {
         <span className="size-2.5 rotate-45 rounded-[2px] bg-background" />
       </span>
       DesignIndex
-      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+      <span className="hidden rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground min-[420px]:inline-block">
         Dashboard
       </span>
     </span>
   )
 }
 
+// 16px inputs on mobile stop iOS Safari zooming on focus; 44px touch
+// targets on mobile, back to the compact 36px on desktop.
 const inputCls =
-  'h-9 w-full rounded-md border bg-background px-3 text-sm outline-none transition placeholder:text-muted-foreground focus:border-brand focus:ring-4 focus:ring-brand/20'
+  'h-11 w-full rounded-md border bg-background px-3 text-base outline-none transition-colors placeholder:text-muted-foreground focus:border-brand focus:ring-4 focus:ring-brand/20 md:h-9 md:text-sm'
 const labelCls = 'mb-1.5 block text-sm font-medium'
 const btnPrimary =
-  'inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-foreground px-4 text-sm font-medium text-background transition hover:opacity-85 disabled:opacity-50'
+  'inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-md bg-foreground px-4 text-sm font-medium text-background outline-none transition-opacity hover:opacity-85 focus-visible:ring-4 focus-visible:ring-brand/30 disabled:opacity-50 md:h-9'
 const btnGhost =
-  'inline-flex h-9 items-center justify-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium transition hover:bg-muted disabled:opacity-50'
+  'inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-md border bg-background px-3 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-4 focus-visible:ring-brand/30 disabled:opacity-50 md:h-9'
 
 function Card({ title, children, className }: { title?: string; children: React.ReactNode; className?: string }) {
   return (
@@ -182,6 +239,11 @@ type DemoData = {
   posts: BlogPost[]
   submissions: Submission[]
   featuredOrder: string[]
+  // Slugs that existed in the real index when this data was saved. On
+  // reload, a fresh tool missing from the stored list is only added back
+  // if it is genuinely new (not in knownSlugs) — otherwise it was deleted
+  // on purpose and must stay deleted.
+  knownSlugs?: string[]
 }
 
 export function Dashboard({
@@ -193,9 +255,9 @@ export function Dashboard({
   initialTools: Tool[]
   initialCategories: Category[]
   gaId: string | null
-  auth: { mode: 'supabase' | 'demo'; email: string | null; allowed: boolean }
+  auth: { mode: 'supabase' | 'demo' | 'locked'; email: string | null; allowed: boolean }
 }) {
-  const [authed, setAuthed] = useState<boolean | null>(auth.mode === 'supabase' ? auth.allowed : null)
+  const [authed, setAuthed] = useState<boolean | null>(auth.mode === 'demo' ? null : auth.allowed)
   const [tab, setTab] = useState<Tab>('overview')
   const [tools, setTools] = useState<Tool[]>(initialTools)
   const [categories, setCategories] = useState<Category[]>(initialCategories)
@@ -207,6 +269,29 @@ export function Dashboard({
   const [dirty, setDirty] = useState(false)
   const [linkResults, setLinkResults] = useState<LinkResult[]>([])
   const [checkProgress, setCheckProgress] = useState<CheckProgress | null>(null)
+  const [saveNote, setSaveNote] = useState<string | null>(null)
+  const [storageError, setStorageError] = useState<string | null>(null)
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const navRef = useRef<HTMLElement>(null)
+
+  // Tab lives in the URL (?tab=tools) so refresh keeps your place and
+  // tabs can be deep-linked. pushState keeps the back button working.
+  function goTab(next: Tab) {
+    setTab(next)
+    const url = new URL(window.location.href)
+    url.searchParams.set('tab', next)
+    window.history.pushState(null, '', url)
+  }
+
+  useEffect(() => {
+    function tabFromUrl() {
+      const param = new URLSearchParams(window.location.search).get('tab')
+      if (param && TABS.some((t) => t.id === param)) setTab(param as Tab)
+    }
+    tabFromUrl()
+    window.addEventListener('popstate', tabFromUrl)
+    return () => window.removeEventListener('popstate', tabFromUrl)
+  }, [])
 
   useEffect(() => {
     if (auth.mode === 'demo') setAuthed(sessionStorage.getItem(SESSION_KEY) === '1')
@@ -214,35 +299,71 @@ export function Dashboard({
       const raw = localStorage.getItem(DATA_KEY)
       if (raw) {
         const data = JSON.parse(raw)
+        let loadedTools: Tool[] | null = null
         if (Array.isArray(data.tools)) {
-          // Refresh stale demo copies from the real index: fill in fields
-          // the stored copy is missing (e.g. taglines added later) and
-          // pick up tools added since, without dropping demo edits.
+          // Stored edits win over the fresh index (spread fresh first so
+          // fields the stored copy lacks are filled in). Deleted tools
+          // stay deleted: only tools added to the real index since this
+          // data was saved (slug not in knownSlugs) are merged in.
           const fresh = new Map(initialTools.map((t) => [t.slug, t]))
-          const merged = (data.tools as Tool[]).map((t) => {
+          const seen = new Set<string>()
+          const merged: Tool[] = []
+          for (const t of data.tools as Tool[]) {
+            if (seen.has(t.slug)) continue
+            seen.add(t.slug)
             const f = fresh.get(t.slug)
-            if (!f) return t
-            return { ...t, ...f }
-          })
-          const known = new Set(merged.map((t) => t.slug))
-          for (const f of initialTools) if (!known.has(f.slug)) merged.push(f)
+            merged.push(f ? { ...f, ...t } : t)
+          }
+          const known = new Set<string>(
+            Array.isArray(data.knownSlugs) ? data.knownSlugs : initialTools.map((t) => t.slug),
+          )
+          for (const f of initialTools) {
+            if (!seen.has(f.slug) && !known.has(f.slug)) merged.push(f)
+          }
+          loadedTools = merged
           setTools(merged)
         }
         if (Array.isArray(data.categories)) setCategories(data.categories)
         if (Array.isArray(data.posts)) setPosts(data.posts)
         if (Array.isArray(data.submissions)) setSubmissions(data.submissions)
-        if (Array.isArray(data.featuredOrder)) setFeaturedOrder(data.featuredOrder)
+        if (Array.isArray(data.featuredOrder)) {
+          setFeaturedOrder(syncFeaturedOrder(data.featuredOrder, loadedTools ?? initialTools))
+        } else if (loadedTools) {
+          setFeaturedOrder(syncFeaturedOrder([], loadedTools))
+        }
         setDirty(true)
       }
     } catch {
-      // corrupted demo data: fall back to the real index
+      setStorageError('Saved dashboard data in this browser could not be read, so the real index is shown. Your earlier edits may be lost.')
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once on mount
   }, [])
 
   function persist(next: Partial<DemoData>) {
-    const data: DemoData = { tools, categories, posts, submissions, featuredOrder, ...next }
-    localStorage.setItem(DATA_KEY, JSON.stringify(data))
-    setDirty(true)
+    const data: DemoData = {
+      tools, categories, posts, submissions, featuredOrder,
+      knownSlugs: initialTools.map((t) => t.slug),
+      ...next,
+    }
+    try {
+      localStorage.setItem(DATA_KEY, JSON.stringify(data))
+      setDirty(true)
+      setStorageError(null)
+      setSaveNote('Saved in this browser')
+      if (saveTimer.current) clearTimeout(saveTimer.current)
+      saveTimer.current = setTimeout(() => setSaveNote(null), 2500)
+    } catch {
+      setStorageError('Could not save to this browser (storage may be full or blocked). This change will be lost on reload.')
+    }
+  }
+
+  // Single path for tool changes so the featured order stays in sync with
+  // the featured flags, whichever editor made the change.
+  function applyTools(next: Tool[]) {
+    const nextOrder = syncFeaturedOrder(featuredOrder, next)
+    setTools(next)
+    setFeaturedOrder(nextOrder)
+    persist({ tools: next, featuredOrder: nextOrder })
   }
 
   const pending = submissions.filter((s) => s.status === 'Pending').length
@@ -254,10 +375,10 @@ export function Dashboard({
   return (
     <div className="min-h-dvh bg-background">
       <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-md">
-        <div className="flex h-16 w-full items-center justify-between gap-4 px-4 md:px-6">
+        <div className="mx-auto flex min-h-16 w-full max-w-[1600px] flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 md:h-16 md:flex-nowrap md:px-6 md:py-0">
           <Logo />
-          <div className="flex items-center gap-2">
-            <button type="button" className={cn(btnGhost, 'relative')} aria-label="Notifications" onClick={() => setTab('submissions')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={cn(btnGhost, 'relative')} aria-label="Notifications" onClick={() => goTab('submissions')}>
               <Bell className="size-4" aria-hidden="true" />
               {pending > 0 && (
                 <span className="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-brand font-mono text-xs font-semibold text-brand-foreground">
@@ -265,10 +386,9 @@ export function Dashboard({
                 </span>
               )}
             </button>
-            <ThemeToggle />
-            <button type="button" className={btnPrimary} onClick={() => setTab('add-tool')}>
-              <Plus className="size-4" aria-hidden="true" /> Add tool
-            </button>
+            <span className="[&>button]:size-11 md:[&>button]:size-9">
+              <ThemeToggle />
+            </span>
             <a href="/" className={btnGhost}>
               View site <ArrowUpRight className="size-4" aria-hidden="true" />
             </a>
@@ -291,62 +411,101 @@ export function Dashboard({
         </div>
       </header>
 
-      <div className="grid w-full md:grid-cols-[230px_1fr]">
-        <nav aria-label="Dashboard" className="flex gap-1 overflow-x-auto px-4 py-4 md:sticky md:top-16 md:h-[calc(100dvh-4rem)] md:flex-col md:overflow-y-auto md:border-r md:px-4 md:py-6">
-          {TABS.map(({ id, label, icon: Icon }, i) => (
+      <div className="mx-auto grid w-full max-w-[1600px] md:grid-cols-[230px_1fr]">
+        <nav
+          ref={navRef}
+          aria-label="Dashboard"
+          role="tablist"
+          aria-orientation="vertical"
+          className="flex gap-1 overflow-x-auto px-4 py-4 md:sticky md:top-16 md:h-[calc(100dvh-4rem)] md:flex-col md:overflow-y-auto md:border-r md:px-4 md:py-6"
+          onKeyDown={(e) => {
+            const keys = ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft', 'Home', 'End']
+            if (!keys.includes(e.key)) return
+            e.preventDefault()
+            const index = TABS.findIndex((t) => t.id === tab)
+            const nextIndex =
+              e.key === 'Home' ? 0
+              : e.key === 'End' ? TABS.length - 1
+              : e.key === 'ArrowDown' || e.key === 'ArrowRight'
+                ? (index + 1) % TABS.length
+                : (index - 1 + TABS.length) % TABS.length
+            goTab(TABS[nextIndex].id)
+            navRef.current
+              ?.querySelector<HTMLElement>(`#tab-${TABS[nextIndex].id}`)
+              ?.focus()
+          }}
+        >
+          {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
+              id={`tab-${id}`}
               type="button"
-              onClick={() => setTab(id)}
+              role="tab"
+              aria-selected={tab === id}
+              aria-controls={`panel-${id}`}
+              tabIndex={tab === id ? 0 : -1}
+              onClick={() => goTab(id)}
               className={cn(
-                'flex shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors',
+                'flex min-h-11 shrink-0 items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm outline-none transition-colors focus-visible:ring-4 focus-visible:ring-brand/30 md:min-h-9',
                 tab === id ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
               )}
             >
-              <span className="font-mono text-xs text-muted-foreground">{String(i).padStart(2, '0')}</span>
               <Icon className="size-4" aria-hidden="true" />
               {label}
               {id === 'link-checker' && checkProgress && (
-                <span className="ml-auto rounded-full bg-brand/12 px-1.5 font-mono text-xs font-medium text-brand">
+                <span className="ml-auto rounded-full bg-brand/12 px-1.5 font-mono text-xs font-medium tabular-nums text-brand">
                   {checkProgress.total ? Math.round((checkProgress.done / checkProgress.total) * 100) : 0}%
                 </span>
               )}
               {id === 'submissions' && pending > 0 && (
-                <span className="ml-auto rounded-full bg-brand/12 px-1.5 font-mono text-xs font-medium text-brand">{pending}</span>
+                <span className="ml-auto rounded-full bg-brand/12 px-1.5 font-mono text-xs font-medium tabular-nums text-brand">{pending}</span>
               )}
             </button>
           ))}
         </nav>
 
-        <main className="min-w-0 px-4 py-6 md:px-8 md:py-8">
-          <div className="mb-6 flex items-center gap-2 rounded-lg border border-dashed bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+        <main
+          id={`panel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${tab}`}
+          className="min-w-0 px-4 py-6 md:px-8 md:py-8"
+        >
+          <p className="mb-6 flex items-center gap-2 rounded-md border border-dashed bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:text-sm">
             <BarChart3 className="size-4 shrink-0" aria-hidden="true" />
-            <p>
-              {auth.mode === 'supabase' ? (
-                <>
-                  <span className="font-medium text-foreground">Secure login on.</span> Edits are saved in this browser only
-                  for now — live data connects through Supabase next, the dashboard stays the same.
-                </>
-              ) : (
-                <>
-                  <span className="font-medium text-foreground">Demo mode.</span> Edits are saved in this browser only.
-                  Secure login and live data will connect through Supabase later — the dashboard stays the same.
-                </>
-              )}
+            <span>
+              <span className="font-medium text-foreground">
+                {auth.mode === 'supabase' ? 'Google login on.' : 'Demo mode.'}
+              </span>{' '}
+              Edits save in this browser only for now — live data connects through Supabase next.
+            </span>
+          </p>
+
+          {storageError && (
+            <p role="alert" className="mb-6 flex items-start justify-between gap-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+              {storageError}
+              <button type="button" className="shrink-0 font-medium hover:underline" onClick={() => setStorageError(null)}>
+                Dismiss
+              </button>
             </p>
-          </div>
+          )}
 
           {checkProgress && tab !== 'link-checker' && (
-            <div className="mb-6 rounded-lg border bg-card px-4 py-3">
+            <div className="fixed bottom-4 right-4 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-lg border bg-card px-4 py-3 shadow-lg">
               <ProgressBar progress={checkProgress} />
             </div>
           )}
 
+          <p aria-live="polite" className="pointer-events-none fixed bottom-4 left-4 z-50">
+            {saveNote && (
+              <span className="rounded-md border bg-card px-3 py-2 text-sm font-medium shadow-lg">{saveNote}</span>
+            )}
+          </p>
+
           {tab === 'overview' && (
-            <Overview tools={tools} categories={categories} pending={pending} broken={broken} linkChecked={linkResults.length > 0} gaId={gaId} authMode={auth.mode} onTab={setTab} />
+            <Overview tools={tools} categories={categories} pending={pending} broken={broken} linkChecked={linkResults.length > 0} gaId={gaId} authMode={auth.mode} onTab={goTab} />
           )}
           {tab === 'tools' && (
-            <ToolsTab tools={tools} categories={categories} onChange={(next) => { setTools(next); persist({ tools: next }) }} />
+            <ToolsTab tools={tools} categories={categories} onChange={applyTools} />
           )}
           {tab === 'featured' && (
             <FeaturedTab
@@ -373,17 +532,19 @@ export function Dashboard({
             <ImportExportTab
               tools={tools}
               categories={categories}
-              onImport={(next) => { setTools(next); persist({ tools: next }) }}
+              onImport={applyTools}
             />
           )}
           {tab === 'link-checker' && (
-            <LinkCheckerTab tools={tools} results={linkResults} onResults={setLinkResults} progress={checkProgress} onProgress={setCheckProgress} onToolsChange={(next) => { setTools(next); persist({ tools: next }) }} />
+            <LinkCheckerTab tools={tools} results={linkResults} onResults={setLinkResults} progress={checkProgress} onProgress={setCheckProgress} onToolsChange={applyTools} />
           )}
           {tab === 'automations' && <AutomationsTab />}
           {tab === 'analytics' && <AnalyticsTab tools={tools} categories={categories} gaId={gaId} />}
           {tab === 'settings' && (
             <SettingsTab
               dirty={dirty}
+              auth={auth}
+              onTab={goTab}
               tools={tools}
               categories={categories}
               onReset={() => {
@@ -400,11 +561,11 @@ export function Dashboard({
           {tab === 'add-tool' && (
             <AddToolTab
               categories={categories}
+              existingSlugs={new Set(tools.map((t) => t.slug))}
+              onCancel={() => goTab('tools')}
               onAdd={(tool) => {
-                const next = [tool, ...tools]
-                setTools(next)
-                persist({ tools: next })
-                setTab('tools')
+                applyTools([tool, ...tools])
+                goTab('tools')
               }}
             />
           )}
@@ -419,7 +580,7 @@ function Login({
   auth,
 }: {
   onLogin: () => void
-  auth: { mode: 'supabase' | 'demo'; email: string | null; allowed: boolean }
+  auth: { mode: 'supabase' | 'demo' | 'locked'; email: string | null; allowed: boolean }
 }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -427,19 +588,27 @@ function Login({
 
   return (
     <div className="relative grid min-h-dvh place-items-center bg-background px-4">
-      <div className="absolute right-4 top-4 md:right-6">
+      <div className="absolute right-4 top-4 md:right-6 [&>button]:size-11 md:[&>button]:size-9">
         <ThemeToggle />
       </div>
       <div className="w-full max-w-sm">
         <div className="mb-8 flex justify-center">
           <Logo />
         </div>
-        {auth.mode === 'supabase' ? (
+        {auth.mode === 'locked' ? (
+          <div className="rounded-lg border bg-card p-6">
+            <h1 className="text-lg font-semibold tracking-tight leading-tight">Dashboard locked</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Admin sign-in is not configured in this environment, so the dashboard stays closed.
+              Set the Supabase environment variables and redeploy to open it.
+            </p>
+          </div>
+        ) : auth.mode === 'supabase' ? (
           <div className="rounded-lg border bg-card p-6">
             <h1 className="text-lg font-semibold tracking-tight leading-tight">Welcome back</h1>
             <p className="mt-1 text-sm text-muted-foreground">Sign in to manage the DesignIndex directory.</p>
             {auth.email && !auth.allowed && (
-              <p className="mt-4 rounded-md bg-muted px-4 py-3 text-sm">
+              <p role="alert" className="mt-4 rounded-md bg-muted px-4 py-3 text-sm">
                 {auth.email} does not have access to this dashboard. Sign in with the admin Google account.
               </p>
             )}
@@ -484,7 +653,7 @@ function Login({
               <input id="dash-password" type="password" autoComplete="current-password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
             </div>
           </div>
-          {error && <p className="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
+          {error && <p role="alert" className="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
           <button type="submit" className={cn(btnPrimary, 'mt-6 w-full')}>
             <Lock className="size-4" aria-hidden="true" /> Sign in
           </button>
@@ -494,7 +663,7 @@ function Login({
             <p className="font-mono text-xs">{DEMO_PASSWORD}</p>
             <button
               type="button"
-              className="mt-2 text-sm font-medium text-brand hover:underline"
+              className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-brand hover:underline md:min-h-9"
               onClick={() => {
                 setEmail(DEMO_EMAIL)
                 setPassword(DEMO_PASSWORD)
@@ -533,7 +702,7 @@ function SystemHealthSuite({
   broken: number
   linkChecked: boolean
   gaId: string | null
-  authMode: 'supabase' | 'demo'
+  authMode: 'supabase' | 'demo' | 'locked'
   onTab: (t: Tab) => void
 }) {
   const noTagline = tools.filter((t) => !t.tagline).length
@@ -551,13 +720,13 @@ function SystemHealthSuite({
 
   const groups: Array<{ title: string; checks: HealthCheck[] }> = [
     {
-      title: 'Site',
+      title: 'Site (not checked here)',
       checks: [
-        { label: 'Homepage', value: 'Static, CDN-ready', ok: true },
-        { label: 'Tool pages', value: `${tools.length.toLocaleString()} prerendered`, ok: true },
-        { label: 'Sitemap & robots', value: 'Generated', ok: true },
-        { label: 'Share preview (OG)', value: 'Installed', ok: true },
-        { label: 'Theme', value: 'Light / dark toggle', ok: true },
+        { label: 'Homepage', value: 'Static build', ok: null },
+        { label: 'Tool pages', value: `${tools.length.toLocaleString()} in index`, ok: null },
+        { label: 'Sitemap & robots', value: 'Generated at build', ok: null },
+        { label: 'Share preview (OG)', value: 'Set in code', ok: null },
+        { label: 'Theme', value: 'Light / dark toggle', ok: null },
       ],
     },
     {
@@ -600,7 +769,6 @@ function SystemHealthSuite({
           ok: linkChecked ? broken === 0 : null,
           tab: 'link-checker',
         },
-        { label: 'Tools without tagline', value: String(noTagline), ok: noTagline === 0, tab: 'tools' },
       ],
     },
   ]
@@ -612,7 +780,8 @@ function SystemHealthSuite({
     <Card title="System overview & health suite">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Live checks across the site, its data and its integrations. Amber means it needs you, grey is information.
+          Checks measured from the data in this dashboard. Amber means it needs you; grey rows are information only and
+          are not counted in the score ({scored.length} of {groups.flatMap((g) => g.checks).length} rows scored).
         </p>
         <p className="flex items-center gap-2 text-sm font-medium">
           <span
@@ -633,7 +802,7 @@ function SystemHealthSuite({
                     <button
                       type="button"
                       onClick={() => onTab(check.tab!)}
-                      className="flex w-full items-center justify-between gap-3 py-2 text-left text-sm transition-colors hover:text-brand"
+                      className="flex min-h-11 w-full items-center justify-between gap-3 py-2 text-left text-sm outline-none transition-colors hover:text-brand focus-visible:ring-4 focus-visible:ring-brand/30 md:min-h-9"
                     >
                       <span className="text-muted-foreground">{check.label}</span>
                       <span className="flex items-center gap-2 text-right font-medium">
@@ -648,7 +817,7 @@ function SystemHealthSuite({
                       </span>
                     </button>
                   ) : (
-                    <div className="flex items-center justify-between gap-3 py-2 text-sm">
+                    <div className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm md:min-h-9">
                       <span className="text-muted-foreground">{check.label}</span>
                       <span className="flex items-center gap-2 text-right font-medium">
                         <span
@@ -688,7 +857,7 @@ function Overview({
   broken: number
   linkChecked: boolean
   gaId: string | null
-  authMode: 'supabase' | 'demo'
+  authMode: 'supabase' | 'demo' | 'locked'
   onTab: (t: Tab) => void
 }) {
   const now = new Date()
@@ -697,8 +866,6 @@ function Overview({
     return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
   }).length
   const jobPortals = tools.filter((t) => t.category === 'job-portals').length
-  const noTagline = tools.filter((t) => !t.tagline).length
-
   const stats = [
     { label: 'Total tools', value: tools.length.toLocaleString() },
     { label: 'Job portals', value: String(jobPortals) },
@@ -728,7 +895,15 @@ function Overview({
 
   const pricing = PRICINGS.map((p) => ({ p, n: tools.filter((t) => t.pricing === p).length })).filter((x) => x.n > 0)
   const pricingTotal = pricing.reduce((sum, x) => sum + x.n, 0) || 1
-  const donutColors = ['#006bff', '#47a8ff', '#a1a1a1', '#666666', '#d4d4d4', '#171717']
+  // Segment colours picked to stay visible on white and on near-black.
+  const donutColors = [
+    { stroke: 'stroke-[#006bff] dark:stroke-[#47a8ff]', swatch: 'bg-[#006bff] dark:bg-[#47a8ff]' },
+    { stroke: 'stroke-[#0a7d4f] dark:stroke-[#3dd68c]', swatch: 'bg-[#0a7d4f] dark:bg-[#3dd68c]' },
+    { stroke: 'stroke-[#b7791f] dark:stroke-[#f5a623]', swatch: 'bg-[#b7791f] dark:bg-[#f5a623]' },
+    { stroke: 'stroke-[#7c5cff] dark:stroke-[#a78bfa]', swatch: 'bg-[#7c5cff] dark:bg-[#a78bfa]' },
+    { stroke: 'stroke-[#c2185b] dark:stroke-[#fb7185]', swatch: 'bg-[#c2185b] dark:bg-[#fb7185]' },
+    { stroke: 'stroke-[#666666] dark:stroke-[#a1a1a1]', swatch: 'bg-[#666666] dark:bg-[#a1a1a1]' },
+  ]
   let donutOffset = 25
   const donut = pricing.map((x, i) => {
     const frac = (x.n / pricingTotal) * 100
@@ -751,9 +926,6 @@ function Overview({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={btnPrimary} onClick={() => onTab('add-tool')}>
-            <Plus className="size-4" aria-hidden="true" /> Add tool
-          </button>
           <button type="button" className={btnGhost} onClick={() => onTab('import-export')}>
             <Upload className="size-4" aria-hidden="true" /> Import CSV
           </button>
@@ -767,7 +939,7 @@ function Overview({
         {stats.map((s) => (
           <div key={s.label} className="rounded-lg border bg-card p-5">
             <p className="text-sm text-muted-foreground">{s.label}</p>
-            <p className="mt-2 text-3xl font-semibold tracking-tight leading-tight">{s.value}</p>
+            <p className="mt-2 text-3xl font-semibold tabular-nums tracking-tight leading-tight">{s.value}</p>
           </div>
         ))}
       </div>
@@ -799,6 +971,9 @@ function Overview({
         </Card>
 
         <Card title="Tools per category">
+          {topCategories.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No categories yet.</p>
+          ) : (
           <ul className="space-y-2.5">
             {topCategories.map((c) => (
               <li key={c.slug} className="grid grid-cols-[110px_1fr_40px] items-center gap-3 text-sm">
@@ -806,10 +981,11 @@ function Overview({
                 <span className="h-2 overflow-hidden rounded-full bg-muted">
                   <span className="block h-full rounded-full bg-brand" style={{ width: `${(c.n / maxCat) * 100}%` }} />
                 </span>
-                <span className="text-right font-mono text-xs text-muted-foreground">{c.n}</span>
+                <span className="text-right font-mono text-xs tabular-nums text-muted-foreground">{c.n}</span>
               </li>
             ))}
           </ul>
+          )}
         </Card>
 
         <Card title="Pricing split">
@@ -823,7 +999,7 @@ function Overview({
                   cy="21"
                   r="15.915"
                   fill="none"
-                  stroke={seg.color}
+                  className={seg.color.stroke}
                   strokeWidth="6"
                   strokeDasharray={`${seg.frac} ${100 - seg.frac}`}
                   strokeDashoffset={seg.offset}
@@ -833,7 +1009,7 @@ function Overview({
             <ul className="space-y-1.5 text-sm">
               {donut.map((seg) => (
                 <li key={seg.p} className="flex items-center gap-2">
-                  <span className="size-2.5 rounded-[3px]" style={{ background: seg.color }} aria-hidden="true" />
+                  <span className={cn('size-2.5 rounded-[3px]', seg.color.swatch)} aria-hidden="true" />
                   {seg.p} <span className="font-mono text-xs text-muted-foreground">{seg.n}</span>
                 </li>
               ))}
@@ -842,49 +1018,26 @@ function Overview({
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Recently added">
-          <ul className="divide-y">
-            {latest.map((t) => (
-              <li key={t.slug} className="flex items-center justify-between gap-4 py-2.5 text-sm first:pt-0 last:pb-0">
-                <span className="min-w-0">
-                  <span className="font-medium">{t.name}</span>{' '}
-                  <span className="font-mono text-xs text-muted-foreground">{t.host}</span>
-                </span>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">{t.addedAt.slice(0, 10)}</span>
-              </li>
-            ))}
-          </ul>
-          <button type="button" onClick={() => onTab('tools')} className={cn(btnGhost, 'mt-4')}>
-            All tools
-          </button>
-        </Card>
-
-        <Card title="Needs attention">
-          <ul className="space-y-3 text-sm">
-            <li className="flex items-center justify-between gap-3 rounded-md bg-muted px-4 py-3">
-              <span>{pending} pending submission{pending === 1 ? '' : 's'} awaiting approval</span>
-              <button type="button" className="shrink-0 font-medium text-brand hover:underline" onClick={() => onTab('submissions')}>
-                Review
-              </button>
-            </li>
-            <li className="flex items-center justify-between gap-3 rounded-md bg-muted px-4 py-3">
-              <span>
-                {linkChecked ? `${broken} broken link${broken === 1 ? '' : 's'} in the last check` : 'Links have not been checked yet this session'}
+      <Card title="Recently added">
+        {latest.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No tools in the index yet.</p>
+        ) : (
+        <ul className="grid gap-x-8 sm:grid-cols-2">
+          {latest.map((t) => (
+            <li key={t.slug} className="flex items-center justify-between gap-4 border-b py-2.5 text-sm last:border-b-0 sm:[&:nth-last-child(2)]:border-b-0">
+              <span className="min-w-0">
+                <span className="font-medium">{t.name}</span>{' '}
+                <span className="font-mono text-xs text-muted-foreground">{t.host}</span>
               </span>
-              <button type="button" className="shrink-0 font-medium text-brand hover:underline" onClick={() => onTab('link-checker')}>
-                Check
-              </button>
+              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{t.addedAt.slice(0, 10)}</span>
             </li>
-            <li className="flex items-center justify-between gap-3 rounded-md bg-muted px-4 py-3">
-              <span>{noTagline.toLocaleString()} tools have no tagline yet — cards fall back to the domain</span>
-              <button type="button" className="shrink-0 font-medium text-brand hover:underline" onClick={() => onTab('tools')}>
-                Fix
-              </button>
-            </li>
-          </ul>
-        </Card>
-      </div>
+          ))}
+        </ul>
+        )}
+        <button type="button" onClick={() => onTab('tools')} className={cn(btnGhost, 'mt-4')}>
+          All tools
+        </button>
+      </Card>
     </div>
   )
 }
@@ -911,15 +1064,15 @@ function ToolForm({
     >
       <div>
         <label className={labelCls} htmlFor="tf-name">Name</label>
-        <input id="tf-name" className={inputCls} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required />
+        <input id="tf-name" type="text" autoComplete="off" className={inputCls} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} required />
       </div>
       <div>
         <label className={labelCls} htmlFor="tf-url">Website URL</label>
-        <input id="tf-url" className={inputCls} value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} required />
+        <input id="tf-url" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://example.com" className={inputCls} value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} required />
       </div>
       <div className="sm:col-span-2">
         <label className={labelCls} htmlFor="tf-tagline">Tagline</label>
-        <input id="tf-tagline" className={inputCls} value={draft.tagline ?? ''} onChange={(e) => setDraft({ ...draft, tagline: e.target.value || undefined })} placeholder="One line on what it does" />
+        <input id="tf-tagline" type="text" className={inputCls} value={draft.tagline ?? ''} onChange={(e) => setDraft({ ...draft, tagline: e.target.value })} placeholder="One line on what it does" />
       </div>
       <div>
         <label className={labelCls} htmlFor="tf-category">Category</label>
@@ -937,9 +1090,9 @@ function ToolForm({
           ))}
         </select>
       </div>
-      <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" className="size-4 accent-current" checked={draft.featured} onChange={(e) => setDraft({ ...draft, featured: e.target.checked })} />
-        Featured on the homepage
+      <label className="flex min-h-11 items-center gap-2 text-sm md:min-h-9">
+        <input type="checkbox" className="size-5 accent-current md:size-4" checked={draft.featured} onChange={(e) => setDraft({ ...draft, featured: e.target.checked })} />
+        Featured (homepage rotates 6 daily)
       </label>
       <div className="flex justify-end gap-2">
         <button type="button" className={btnGhost} onClick={onCancel}>Cancel</button>
@@ -968,7 +1121,7 @@ function ToolsTab({ tools, categories, onChange }: { tools: Tool[]; categories: 
       <div className="flex flex-wrap gap-3">
         <div className="relative min-w-56 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-          <input className={cn(inputCls, 'pl-9')} placeholder="Search tools…" value={query} onChange={(e) => { setQuery(e.target.value); setShown(50) }} aria-label="Search tools" />
+          <input type="search" className={cn(inputCls, 'pl-9')} placeholder="Search tools…" value={query} onChange={(e) => { setQuery(e.target.value); setShown(50) }} aria-label="Search tools" />
         </div>
         <select className={cn(inputCls, 'w-auto')} value={category} onChange={(e) => { setCategory(e.target.value); setShown(50) }} aria-label="Filter by category">
           <option value="all">All categories</option>
@@ -977,7 +1130,7 @@ function ToolsTab({ tools, categories, onChange }: { tools: Tool[]; categories: 
           ))}
         </select>
       </div>
-      <p className="font-mono text-xs text-muted-foreground">{filtered.length.toLocaleString()} tools</p>
+      <p className="font-mono text-xs tabular-nums text-muted-foreground" aria-live="polite">{filtered.length.toLocaleString()} tools</p>
 
       <div className="overflow-hidden rounded-lg border bg-card">
         <ul className="divide-y">
@@ -1044,7 +1197,12 @@ function FeaturedTab({
 }) {
   const [query, setQuery] = useState('')
   const bySlug = useMemo(() => new Map(tools.map((t) => [t.slug, t])), [tools])
-  const featured = order.map((slug) => bySlug.get(slug)).filter((t): t is Tool => Boolean(t))
+  // Featured flag is the truth; order only arranges this shortlist.
+  const featured = syncFeaturedOrder(order, tools)
+    .map((slug) => bySlug.get(slug))
+    .filter((t): t is Tool => Boolean(t))
+  const today = todaysFeatured(tools)
+  const todaySlugs = new Set(today.map((t) => t.slug))
   const candidates = query.trim()
     ? tools.filter((t) => !order.includes(t.slug) && t.name.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6)
     : []
@@ -1059,15 +1217,18 @@ function FeaturedTab({
 
   return (
     <div className="space-y-6">
-      <PageHead title="Featured" sub="Rank order for the Editor's Picks strip shown on the homepage." />
+      <PageHead
+        title="Featured"
+        sub="Pick which tools are featured. The homepage shows 6 at a time and rotates daily through all featured tools in alphabetical order, so the order below does not set the homepage order — it is just your shortlist."
+      />
 
-      <Card title={`Live home preview — top 6 of ${featured.length} featured`}>
+      <Card title={`On the homepage today — ${today.length} of ${featured.length} featured`}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {featured.slice(0, 6).map((t, i) => (
+          {today.map((t) => (
             <div key={t.slug} className="rounded-lg border bg-background p-4">
               <p className="flex items-center justify-between text-sm font-medium">
                 {t.name}
-                <span className="font-mono text-xs text-muted-foreground">#{i + 1}</span>
+                <span className="rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">Today</span>
               </p>
               <p className="mt-0.5 font-mono text-xs text-muted-foreground">{t.host}</p>
               {t.tagline && <p className="mt-2 text-sm text-muted-foreground">{t.tagline}</p>}
@@ -1078,7 +1239,10 @@ function FeaturedTab({
       </Card>
 
       <Card title="Add a tool to Featured">
-        <input className={inputCls} placeholder="Type a tool name (e.g. Figma, Framer, Linear)…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tools to feature" />
+        <input type="search" className={inputCls} placeholder="Type a tool name (e.g. Figma, Framer, Linear)…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search tools to feature" />
+        {query.trim() && candidates.length === 0 && (
+          <p className="mt-3 text-sm text-muted-foreground" aria-live="polite">No unfeatured tool matches that name.</p>
+        )}
         {candidates.length > 0 && (
           <ul className="mt-3 divide-y rounded-lg border">
             {candidates.map((t) => (
@@ -1105,7 +1269,7 @@ function FeaturedTab({
 
       <div className="overflow-hidden rounded-lg border bg-card">
         <p className="border-b px-4 py-3 text-sm text-muted-foreground">
-          All featured tools ({featured.length}) — use the arrows to reorder
+          All featured tools ({featured.length}) — arrows reorder this shortlist only; the homepage rotation is daily and alphabetical
         </p>
         <ul className="divide-y">
           {featured.map((t, i) => (
@@ -1114,7 +1278,7 @@ function FeaturedTab({
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-2 text-sm font-medium">
                   <span className="truncate">{t.name}</span>
-                  {i < 6 && <span className="rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">Home strip</span>}
+                  {todaySlugs.has(t.slug) && <span className="rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">Today</span>}
                 </p>
                 <p className="truncate font-mono text-xs text-muted-foreground">{t.host} · {t.pricing}</p>
               </div>
@@ -1128,18 +1292,22 @@ function FeaturedTab({
                 type="button"
                 className={cn(btnGhost, 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950')}
                 aria-label={`Remove ${t.name} from featured`}
-                onClick={() =>
+                onClick={() => {
+                  if (!window.confirm(`Remove ${t.name} from featured?`)) return
                   onChange(
                     order.filter((slug) => slug !== t.slug),
                     tools.map((x) => (x.slug === t.slug ? { ...x, featured: false } : x)),
                   )
-                }
+                }}
               >
                 <Trash2 className="size-4" aria-hidden="true" />
               </button>
             </li>
           ))}
         </ul>
+        {featured.length === 0 && (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No featured tools yet. Search above to add one.</p>
+        )}
       </div>
     </div>
   )
@@ -1148,6 +1316,7 @@ function FeaturedTab({
 function CategoriesTab({ tools, categories, onChange }: { tools: Tool[]; categories: Category[]; onChange: (c: Category[]) => void }) {
   const [editing, setEditing] = useState<string | null>(null)
   const [newName, setNewName] = useState('')
+  const [error, setError] = useState('')
 
   return (
     <div className="space-y-4">
@@ -1182,6 +1351,9 @@ function CategoriesTab({ tools, categories, onChange }: { tools: Tool[]; categor
             </li>
           ))}
         </ul>
+        {categories.length === 0 && (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No categories yet. Add the first one below.</p>
+        )}
       </div>
 
       <Card title="Add a category">
@@ -1191,16 +1363,24 @@ function CategoriesTab({ tools, categories, onChange }: { tools: Tool[]; categor
             e.preventDefault()
             const name = newName.trim()
             if (!name) return
+            const slug = slugify(name)
+            if (!slug) { setError('That name does not produce a usable slug. Try letters or numbers.'); return }
+            if (categories.some((c) => c.slug === slug)) {
+              setError(`A category with the slug "${slug}" already exists. Pick a different name.`)
+              return
+            }
+            setError('')
             onChange([
               ...categories,
-              { slug: slugify(name), name, description: '', order: Math.max(...categories.map((c) => c.order), 0) + 1, group: 'Design' },
+              { slug, name, description: '', order: Math.max(...categories.map((c) => c.order), 0) + 1, group: 'Design' },
             ])
             setNewName('')
           }}
         >
-          <input className={cn(inputCls, 'min-w-56 flex-1')} placeholder="Category name, e.g. Chrome Extensions" value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="New category name" />
+          <input type="text" className={cn(inputCls, 'min-w-56 flex-1')} placeholder="Category name, e.g. Chrome Extensions" value={newName} onChange={(e) => setNewName(e.target.value)} aria-label="New category name" />
           <button type="submit" className={btnPrimary}><Plus className="size-4" aria-hidden="true" /> Add category</button>
         </form>
+        {error && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
       </Card>
     </div>
   )
@@ -1248,7 +1428,7 @@ function CategoryForm({ category, onSave, onCancel }: { category: Category; onSa
 
 function JobsTab({ tools }: { tools: Tool[] }) {
   const [view, setView] = useState<'feed' | 'portals'>('feed')
-  const [syncedAt, setSyncedAt] = useState<string | null>(null)
+  const [syncNote, setSyncNote] = useState<string | null>(null)
   const portals = tools.filter((t) => t.category === 'job-portals')
   const sources = [
     { name: 'Remote OK', url: 'remoteok.com/api', newsletter: true },
@@ -1258,7 +1438,7 @@ function JobsTab({ tools }: { tools: Tool[] }) {
 
   return (
     <div className="space-y-6">
-      <PageHead title="Jobs & Portals" sub={`Live job listings feed and the ${portals.length} curated job portals in the index.`} />
+      <PageHead title="Jobs & portals" sub={`Demo job listings (no live feed connected yet) and the ${portals.length} curated job portals in the index.`} />
 
       <div className="flex gap-1 rounded-lg border bg-card p-1 w-fit" role="tablist" aria-label="Jobs view">
         {(
@@ -1273,7 +1453,7 @@ function JobsTab({ tools }: { tools: Tool[] }) {
             role="tab"
             aria-selected={view === id}
             onClick={() => setView(id)}
-            className={cn('rounded-md px-3 py-1.5 text-sm transition-colors', view === id ? 'bg-muted font-medium' : 'text-muted-foreground hover:text-foreground')}
+            className={cn('min-h-11 rounded-md px-3 py-1.5 text-sm outline-none transition-colors focus-visible:ring-4 focus-visible:ring-brand/30 md:min-h-9', view === id ? 'bg-muted font-medium' : 'text-muted-foreground hover:text-foreground')}
           >
             {label}
           </button>
@@ -1287,12 +1467,10 @@ function JobsTab({ tools }: { tools: Tool[] }) {
               <Card key={s.name}>
                 <p className="flex items-center justify-between font-medium">
                   {s.name}
-                  <span className="rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">Enabled</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Not connected</span>
                 </p>
                 <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{s.url}</p>
-                <p className="mt-3 text-sm text-muted-foreground">
-                  {syncedAt ? `Last sync: ${syncedAt}` : 'Demo feed — live sync connects with the backend.'}
-                </p>
+                <p className="mt-3 text-sm text-muted-foreground">Demo feed — live sync connects with the backend.</p>
                 <p className="mt-3">
                   <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.newsletter ? 'bg-brand/12 text-brand' : 'bg-muted text-muted-foreground')}>
                     {s.newsletter ? 'Allowed in newsletter' : 'Site display only'}
@@ -1302,9 +1480,14 @@ function JobsTab({ tools }: { tools: Tool[] }) {
             ))}
           </div>
 
-          <div className="flex justify-end">
-            <button type="button" className={btnPrimary} onClick={() => setSyncedAt(new Date().toLocaleString())}>
-              <RotateCcw className="size-4" aria-hidden="true" /> Sync now
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {syncNote && <p aria-live="polite" className="text-sm text-muted-foreground">{syncNote}</p>}
+            <button
+              type="button"
+              className={btnGhost}
+              onClick={() => setSyncNote('Demo only — no sync ran and no listings were fetched.')}
+            >
+              <RotateCcw className="size-4" aria-hidden="true" /> Sync now (demo)
             </button>
           </div>
 
@@ -1318,7 +1501,7 @@ function JobsTab({ tools }: { tools: Tool[] }) {
                     <span className="text-muted-foreground">· {job.company}</span>
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">{job.posted}</span>
-                  <span className="rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">Live</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">Demo</span>
                 </li>
               ))}
             </ul>
@@ -1337,6 +1520,9 @@ function JobsTab({ tools }: { tools: Tool[] }) {
               </li>
             ))}
           </ul>
+          {portals.length === 0 && (
+            <p className="px-4 py-10 text-center text-sm text-muted-foreground">No job portals in the index yet.</p>
+          )}
           {portals.length > 50 && (
             <p className="border-t px-4 py-3 text-sm text-muted-foreground">Showing 50 of {portals.length} portals. Edit them in the Tools tab.</p>
           )}
@@ -1350,7 +1536,7 @@ function BlogTab({ posts, onChange }: { posts: BlogPost[]; onChange: (p: BlogPos
   const [title, setTitle] = useState('')
   return (
     <div className="space-y-4">
-      <PageHead title="Blog" sub="Drafts and published posts for the DesignIndex blog." />
+      <PageHead title="Blog" sub="Demo drafts only — there is no live blog yet, so nothing here is published on the site." />
       <div className="overflow-hidden rounded-lg border bg-card">
         <ul className="divide-y">
           {posts.map((p) => (
@@ -1360,18 +1546,31 @@ function BlogTab({ posts, onChange }: { posts: BlogPost[]; onChange: (p: BlogPos
                 <p className="font-mono text-xs text-muted-foreground">{p.date}</p>
               </div>
               <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', p.status === 'Published' ? 'bg-brand/12 text-brand' : 'bg-muted text-muted-foreground')}>
-                {p.status}
+                {p.status === 'Published' ? 'Ready (demo)' : 'Draft'}
               </span>
               <button
                 type="button"
                 className={btnGhost}
                 onClick={() => onChange(posts.map((x) => (x.id === p.id ? { ...x, status: x.status === 'Draft' ? 'Published' : 'Draft' } : x)))}
               >
-                {p.status === 'Draft' ? 'Publish' : 'Unpublish'}
+                {p.status === 'Draft' ? 'Mark ready (demo)' : 'Back to draft'}
+              </button>
+              <button
+                type="button"
+                className={cn(btnGhost, 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950')}
+                aria-label={`Delete draft ${p.title}`}
+                onClick={() => {
+                  if (window.confirm(`Delete the draft "${p.title}"?`)) onChange(posts.filter((x) => x.id !== p.id))
+                }}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
               </button>
             </li>
           ))}
         </ul>
+        {posts.length === 0 && (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No drafts yet. Create the first one below.</p>
+        )}
       </div>
       <Card title="New post">
         <form
@@ -1383,10 +1582,10 @@ function BlogTab({ posts, onChange }: { posts: BlogPost[]; onChange: (p: BlogPos
             setTitle('')
           }}
         >
-          <input className={cn(inputCls, 'min-w-56 flex-1')} placeholder="Post title" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New post title" />
+          <input type="text" className={cn(inputCls, 'min-w-56 flex-1')} placeholder="Post title" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="New post title" />
           <button type="submit" className={btnPrimary}><Plus className="size-4" aria-hidden="true" /> Create draft</button>
         </form>
-        <p className="mt-4 text-sm text-muted-foreground">Demo only — the blog editor and publishing come with the Supabase setup.</p>
+        <p className="mt-4 text-sm text-muted-foreground">Demo only — the blog editor and real publishing come with the Supabase setup. "Ready (demo)" does not put a post on the site.</p>
       </Card>
     </div>
   )
@@ -1418,13 +1617,33 @@ function MediaTab() {
           Demo preview only — files stay in this browser. With Supabase, uploads go to storage and get public URLs.
         </p>
       </Card>
+      {files.length === 0 && (
+        <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+          No images yet. Uploads preview here in this browser only.
+        </p>
+      )}
       {files.length > 0 && (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {files.map((f) => (
             <figure key={f.url} className="overflow-hidden rounded-lg border bg-card">
               {/* eslint-disable-next-line @next/next/no-img-element -- local demo preview */}
               <img src={f.url} alt={f.name} className="aspect-video w-full object-cover" />
-              <figcaption className="truncate px-3 py-2 font-mono text-xs text-muted-foreground">{f.name}</figcaption>
+              <figcaption className="flex items-center justify-between gap-2 px-3 py-1">
+                <span className="truncate font-mono text-xs text-muted-foreground">{f.name}</span>
+                <button
+                  type="button"
+                  className="inline-flex min-h-11 shrink-0 items-center text-sm font-medium text-red-600 hover:underline dark:text-red-400 md:min-h-9"
+                  aria-label={`Remove ${f.name}`}
+                  onClick={() => {
+                    if (window.confirm(`Remove ${f.name} from this preview?`)) {
+                      URL.revokeObjectURL(f.url)
+                      setFiles((prev) => prev.filter((x) => x.url !== f.url))
+                    }
+                  }}
+                >
+                  Remove
+                </button>
+              </figcaption>
             </figure>
           ))}
         </div>
@@ -1445,7 +1664,7 @@ function NewsletterTab({ tools, posts }: { tools: Tool[]; posts: BlogPost[] }) {
       <PageHead title="Newsletter" sub="Weekly digest of new tools and posts, sent only when there is enough new content." />
       <div className="grid gap-4 sm:grid-cols-3">
         {[
-          { label: 'Subscribers', value: '0' },
+          { label: 'Subscribers (not connected)', value: '—' },
           { label: 'New tools (14 days)', value: String(newTools) },
           { label: 'Next send', value: eligible ? 'Eligible' : 'Waiting' },
         ].map((s) => (
@@ -1488,13 +1707,26 @@ function SubmissionsTab({ submissions, onChange }: { submissions: Submission[]; 
               {s.status === 'Pending' && (
                 <>
                   <button type="button" className={btnPrimary} onClick={() => onChange(submissions.map((x) => (x.id === s.id ? { ...x, status: 'Approved' } : x)))}>Approve</button>
-                  <button type="button" className={btnGhost} onClick={() => onChange(submissions.map((x) => (x.id === s.id ? { ...x, status: 'Rejected' } : x)))}>Reject</button>
+                  <button
+                    type="button"
+                    className={btnGhost}
+                    onClick={() => {
+                      if (window.confirm(`Reject the submission "${s.name}"?`)) {
+                        onChange(submissions.map((x) => (x.id === s.id ? { ...x, status: 'Rejected' } : x)))
+                      }
+                    }}
+                  >
+                    Reject
+                  </button>
                 </>
               )}
             </li>
           ))}
         </ul>
-        <p className="border-t px-4 py-3 text-sm text-muted-foreground">Real submissions land here once Supabase is connected.</p>
+        {submissions.length === 0 && (
+          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No submissions yet.</p>
+        )}
+        <p className="border-t px-4 py-3 text-sm text-muted-foreground">Demo data — real submissions land here once Supabase is connected.</p>
       </div>
     </div>
   )
@@ -1534,19 +1766,37 @@ function ImportExportTab({
   }
 
   function importCsv(text: string) {
-    const lines = text.split(/\r?\n/).filter(Boolean)
-    const header = lines[0]?.toLowerCase() ?? ''
-    const start = header.includes('name') && header.includes('url') ? 1 : 0
+    const rows = parseCsv(text)
+    if (rows.length === 0) {
+      setMessage('That CSV is empty.')
+      return
+    }
+    // Map columns by header name when present, else assume export order.
+    const header = rows[0].map((c) => c.trim().toLowerCase())
+    const hasHeader = header.includes('name') && header.includes('url')
+    const col = (name: string, fallback: number) => {
+      const i = hasHeader ? header.indexOf(name) : -1
+      return i >= 0 ? i : fallback
+    }
+    const idx = {
+      name: col('name', 0), url: col('url', 1), category: col('category', 2),
+      pricing: col('pricing', 3), tagline: col('tagline', 4),
+      featured: col('featured', 5), addedAt: col('addedat', 6),
+    }
     const catSlugs = new Set(categories.map((c) => c.slug))
     const existing = new Set(tools.map((t) => t.slug))
     const added: Tool[] = []
-    for (const line of lines.slice(start)) {
-      const cells = line.split(',').map((c) => c.trim().replace(/^"|"$/g, ''))
-      const [name, url, category, pricing, tagline] = cells
-      if (!name || !url) continue
+    let skipped = 0
+    for (const cells of rows.slice(hasHeader ? 1 : 0)) {
+      const name = (cells[idx.name] ?? '').trim()
+      const url = (cells[idx.url] ?? '').trim()
+      if (!name || !url) { skipped++; continue }
       const slug = slugify(name)
-      if (existing.has(slug)) continue
+      if (!slug || existing.has(slug)) { skipped++; continue }
       existing.add(slug)
+      const category = (cells[idx.category] ?? '').trim()
+      const pricing = (cells[idx.pricing] ?? '').trim()
+      const addedAt = (cells[idx.addedAt] ?? '').trim()
       added.push({
         slug,
         name,
@@ -1555,22 +1805,22 @@ function ImportExportTab({
         builtIn: false,
         category: catSlugs.has(category) ? category : categories[0]?.slug ?? '',
         pricing: (PRICINGS as string[]).includes(pricing) ? (pricing as Pricing) : 'Free',
-        tagline: tagline || undefined,
-        featured: false,
-        addedAt: new Date().toISOString().slice(0, 10),
+        tagline: (cells[idx.tagline] ?? '').trim() || undefined,
+        featured: (cells[idx.featured] ?? '').trim().toLowerCase() === 'true',
+        addedAt: /^\d{4}-\d{2}-\d{2}/.test(addedAt) ? addedAt.slice(0, 10) : new Date().toISOString().slice(0, 10),
       })
     }
     if (added.length > 0) onImport([...added, ...tools])
     setMessage(
       added.length > 0
-        ? `Imported ${added.length} new tool${added.length === 1 ? '' : 's'} into the demo data.`
-        : 'No new tools found in that CSV (duplicates are skipped).',
+        ? `Imported ${added.length} new tool${added.length === 1 ? '' : 's'} into the demo data${skipped ? `; skipped ${skipped} duplicate or incomplete row${skipped === 1 ? '' : 's'}` : ''}.`
+        : 'No new tools found in that CSV (duplicates and incomplete rows are skipped).',
     )
   }
 
   return (
     <div className="space-y-6">
-      <PageHead title="Import / Export" sub="Move the index in and out as CSV or JSON." />
+      <PageHead title="Import / export" sub="Move the index in and out as CSV or JSON. This is the one place for backups." />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Import CSV">
           <input
@@ -1581,6 +1831,7 @@ function ImportExportTab({
             aria-label="Import CSV file"
             onChange={async (e) => {
               const file = e.target.files?.[0]
+              e.target.value = ''
               if (file) importCsv(await file.text())
             }}
           />
@@ -1588,10 +1839,11 @@ function ImportExportTab({
             <Upload className="size-4" aria-hidden="true" /> Import CSV
           </button>
           <p className="mt-4 text-sm text-muted-foreground">
-            Columns: <span className="font-mono text-xs">name,url,category,pricing,tagline</span>. Category uses the slug
+            Columns: <span className="font-mono text-xs">name,url,category,pricing,tagline,featured,addedAt</span> — the
+            same file Export produces re-imports cleanly, commas in taglines included. Category uses the slug
             (e.g. <span className="font-mono text-xs">chrome-extensions</span>). Duplicates are skipped.
           </p>
-          {message && <p className="mt-3 text-sm font-medium">{message}</p>}
+          {message && <p aria-live="polite" className="mt-3 text-sm font-medium">{message}</p>}
         </Card>
         <Card title="Export">
           <div className="flex flex-wrap gap-3">
@@ -1629,6 +1881,7 @@ function LinkCheckerTab({
   onToolsChange: (tools: Tool[]) => void
 }) {
   const [batch, setBatch] = useState(60)
+  const [offset, setOffset] = useState(0)
   const [running, setRunning] = useState(false)
   const [filter, setFilter] = useState('All')
   const [checkedAt, setCheckedAt] = useState<string | null>(null)
@@ -1636,6 +1889,27 @@ function LinkCheckerTab({
   const byUrl = useMemo(() => new Map(tools.map((t) => [t.url, t])), [tools])
   const [fixes, setFixes] = useState<Record<string, string | null>>({})
   const [fixing, setFixing] = useState<string | null>(null)
+
+  const allUrls = useMemo(
+    () => [...new Set(tools.filter((t) => !t.builtIn).map((t) => t.url))],
+    [tools],
+  )
+
+  // Resume where the last batch stopped instead of re-checking the first
+  // N tools every time. The offset survives reloads.
+  useEffect(() => {
+    const stored = Number(localStorage.getItem(LINK_OFFSET_KEY))
+    if (Number.isFinite(stored) && stored > 0) setOffset(stored)
+  }, [])
+
+  function saveOffset(next: number) {
+    setOffset(next)
+    try {
+      localStorage.setItem(LINK_OFFSET_KEY, String(next))
+    } catch {
+      setError('Progress could not be saved in this browser, so the next batch may repeat some links.')
+    }
+  }
 
   function candidates(url: string): string[] {
     try {
@@ -1703,6 +1977,8 @@ function LinkCheckerTab({
   }
 
   function removeTool(url: string) {
+    const name = byUrl.get(url)?.name ?? url
+    if (!window.confirm(`Remove ${name} from the demo data?`)) return
     onToolsChange(tools.filter((t) => t.url !== url))
     onResults(results.filter((r) => r.url !== url))
   }
@@ -1710,7 +1986,8 @@ function LinkCheckerTab({
   async function run() {
     setRunning(true)
     setError('')
-    const urls = [...new Set(tools.filter((t) => !t.builtIn).map((t) => t.url))].slice(0, batch)
+    const startAt = offset >= allUrls.length ? 0 : offset
+    const urls = allUrls.slice(startAt, startAt + batch)
     const collected: LinkResult[] = []
     onProgress({ label: 'Checking links…', done: 0, total: urls.length })
     try {
@@ -1725,14 +2002,21 @@ function LinkCheckerTab({
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = await res.json()
         collected.push(...(data.results ?? []))
-        onResults([...collected])
+        // Merge into earlier batches by URL so a full sweep accumulates.
+        const merged = new Map(results.map((r) => [r.url, r]))
+        for (const r of collected) merged.set(r.url, r)
+        onResults([...merged.values()])
         onProgress({ label: 'Checking links…', done: Math.min(i + chunk.length, urls.length), total: urls.length })
         setCheckedAt(new Date(data.checkedAt ?? Date.now()).toLocaleString())
       }
+      // Advance the resume point; wrap to the start after the last tool.
+      saveOffset(startAt + urls.length >= allUrls.length ? 0 : startAt + urls.length)
     } catch {
+      // Keep the resume point at the first unchecked link.
+      saveOffset(startAt + collected.length)
       setError(
         collected.length
-          ? `The check stopped after ${collected.length} of ${urls.length} links. Results so far are shown below.`
+          ? `The check stopped after ${collected.length} of ${urls.length} links in this batch. Run again to resume from link ${(startAt + collected.length + 1).toLocaleString()}.`
           : 'The link check could not run. Is the dev server running?',
       )
     } finally {
@@ -1746,37 +2030,57 @@ function LinkCheckerTab({
 
   return (
     <div className="space-y-6">
-      <PageHead title="Link Checker" sub="Probe outbound URLs for redirects and broken endpoints." />
+      <PageHead title="Link checker" sub="Probe outbound URLs for redirects and broken endpoints, in batches that resume where you left off." />
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="font-medium">Link health auditor</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              Checks run on the server, so results are real HTTP statuses — not browser guesses.
-              {checkedAt && <> Last checked: {checkedAt}.</>}
+              Checks run on the server, so results are real HTTP statuses — not browser guesses. Batches move through
+              all {allUrls.length.toLocaleString()} links in order
+              {offset > 0 && offset < allUrls.length
+                ? <> — the next batch starts at link {(offset + 1).toLocaleString()}</>
+                : <> — the next batch starts at the beginning</>}
+              .{checkedAt && <> Last checked: {checkedAt}.</>}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <select className={cn(inputCls, 'w-auto')} value={batch} onChange={(e) => setBatch(Number(e.target.value))} aria-label="How many URLs to check">
-              <option value={20}>Check 20 URLs</option>
-              <option value={60}>Check 60 URLs</option>
-              <option value={200}>Check 200 URLs</option>
-              <option value={500}>Check 500 URLs</option>
-              <option value={100000}>Check all URLs</option>
+            <select className={cn(inputCls, 'w-auto')} value={batch} onChange={(e) => setBatch(Number(e.target.value))} aria-label="How many URLs to check in the next batch">
+              <option value={20}>Next 20 URLs</option>
+              <option value={60}>Next 60 URLs</option>
+              <option value={200}>Next 200 URLs</option>
+              <option value={500}>Next 500 URLs</option>
+              <option value={100000}>All remaining URLs</option>
             </select>
+            {offset > 0 && (
+              <button type="button" className={btnGhost} disabled={running} onClick={() => saveOffset(0)}>
+                Start over
+              </button>
+            )}
             <button type="button" className={btnPrimary} disabled={running} onClick={run}>
-              <Play className="size-4" aria-hidden="true" /> {running ? 'Checking…' : 'Run check'}
+              <Play className="size-4" aria-hidden="true" /> {running ? 'Checking…' : offset > 0 ? 'Run next batch' : 'Run check'}
             </button>
           </div>
         </div>
-        {progress && (
-          <div className="mt-4">
+        <div className="mt-4 min-h-[3.25rem]" aria-live="polite">
+          {progress ? (
             <ProgressBar progress={progress} />
-          </div>
-        )}
-        {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {results.length > 0
+                ? `${results.length.toLocaleString()} link${results.length === 1 ? '' : 's'} checked so far this session.`
+                : 'No check running.'}
+            </p>
+          )}
+        </div>
+        {error && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
       </Card>
 
+      {results.length === 0 && !running && (
+        <p className="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+          No results yet. Run a batch above — repeat runs continue through the whole index instead of re-checking the same first links.
+        </p>
+      )}
       {results.length > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-1">
@@ -1789,15 +2093,23 @@ function LinkCheckerTab({
               <button
                 key={f}
                 type="button"
+                aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
                 className={cn(
-                  'rounded-md px-3 py-1.5 text-sm transition-colors',
+                  'min-h-11 rounded-md px-3 py-1.5 text-sm tabular-nums outline-none transition-colors focus-visible:ring-4 focus-visible:ring-brand/30 md:min-h-9',
                   filter === f ? 'bg-foreground font-medium text-background' : 'border bg-background text-muted-foreground hover:text-foreground',
                 )}
               >
                 {f} ({f === 'All' ? results.length : results.filter((r) => r.status === f).length})
               </button>
             ))}
+            <button
+              type="button"
+              className={cn(btnGhost, 'ml-auto')}
+              onClick={() => { onResults([]); setFixes({}) }}
+            >
+              Clear results
+            </button>
           </div>
           <div className="overflow-hidden rounded-lg border bg-card">
             <ul className="divide-y">
@@ -1877,24 +2189,26 @@ function AutomationsTab() {
   ]
   return (
     <div className="space-y-6">
-      <PageHead title="Automations" sub="Scheduled jobs that keep the directory fresh." />
+      <PageHead title="Automations" sub="Planned scheduled jobs — none of these run yet; they start with the backend." />
       <div className="grid gap-4 lg:grid-cols-2">
         {jobs.map((job) => (
           <Card key={job.id}>
             <p className="flex items-center justify-between gap-3 font-medium">
               {job.name} <span className="font-mono text-xs text-muted-foreground">({job.id})</span>
-              <span className="shrink-0 rounded-full bg-brand/12 px-2 py-0.5 text-xs font-medium text-brand">{job.schedule}</span>
+              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{job.schedule} · not scheduled</span>
             </p>
             <p className="mt-2 text-sm text-muted-foreground">{job.detail}</p>
-            <p className="mt-3 font-mono text-xs text-muted-foreground">
-              {runs[job.id] ? `Last run: ${runs[job.id]} · Errors logged: 0` : 'Not run yet in this demo session.'}
+            <p className="mt-3 text-sm text-muted-foreground" aria-live="polite">
+              {runs[job.id] ?? 'Never run — this job is not connected yet.'}
             </p>
             <button
               type="button"
               className={cn(btnGhost, 'mt-4')}
-              onClick={() => setRuns((prev) => ({ ...prev, [job.id]: new Date().toLocaleString() }))}
+              onClick={() =>
+                setRuns((prev) => ({ ...prev, [job.id]: 'Demo only — nothing ran just now.' }))
+              }
             >
-              <Play className="size-4" aria-hidden="true" /> Run now
+              <Play className="size-4" aria-hidden="true" /> Run now (demo)
             </button>
           </Card>
         ))}
@@ -1947,8 +2261,13 @@ function GoogleAnalyticsCard({ gaId }: { gaId: string | null }) {
       setMessage('That does not look like a Measurement ID — it starts with G-, like G-ABC123XYZ.')
       return
     }
-    if (value) localStorage.setItem(GA_KEY, value)
-    else localStorage.removeItem(GA_KEY)
+    try {
+      if (value) localStorage.setItem(GA_KEY, value)
+      else localStorage.removeItem(GA_KEY)
+    } catch {
+      setMessage('Could not save in this browser (storage may be full or blocked).')
+      return
+    }
     setSavedId(value)
     setDraft(value)
     setMessage(
@@ -2011,6 +2330,9 @@ function GoogleAnalyticsCard({ gaId }: { gaId: string | null }) {
             <div className="flex gap-2">
               <input
                 id="ga-id"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
                 className={cn(inputCls, 'font-mono')}
                 placeholder="G-XXXXXXXXXX"
                 value={draft}
@@ -2018,13 +2340,13 @@ function GoogleAnalyticsCard({ gaId }: { gaId: string | null }) {
               />
               <button type="button" className={btnPrimary} onClick={save}>Save</button>
             </div>
-            {message && <p className="mt-2 text-sm text-muted-foreground">{message}</p>}
+            {message && <p aria-live="polite" className="mt-2 text-sm text-muted-foreground">{message}</p>}
           </div>
 
           <div>
             <span className={labelCls}>Environment variable</span>
             <div className="flex gap-2">
-              <code className="flex h-9 flex-1 items-center overflow-x-auto whitespace-nowrap rounded-md border bg-muted px-3 font-mono text-xs">
+              <code className="flex h-11 flex-1 items-center overflow-x-auto whitespace-nowrap rounded-md border bg-muted px-3 font-mono text-xs md:h-9">
                 {envLine}
               </code>
               <button
@@ -2033,6 +2355,7 @@ function GoogleAnalyticsCard({ gaId }: { gaId: string | null }) {
                 onClick={() => {
                   navigator.clipboard?.writeText(envLine)
                   setCopied(true)
+                  setTimeout(() => setCopied(false), 2500)
                 }}
               >
                 {copied ? 'Copied' : 'Copy'}
@@ -2078,6 +2401,9 @@ function AnalyticsTab({ tools, categories, gaId }: { tools: Tool[]; categories: 
       </p>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Tools by category">
+          {topCategories.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No categories yet.</p>
+          ) : (
           <ul className="space-y-2.5">
             {topCategories.map((c) => (
               <li key={c.slug} className="grid grid-cols-[110px_1fr_40px] items-center gap-3 text-sm">
@@ -2085,10 +2411,11 @@ function AnalyticsTab({ tools, categories, gaId }: { tools: Tool[]; categories: 
                 <span className="h-2 overflow-hidden rounded-full bg-muted">
                   <span className="block h-full rounded-full bg-brand" style={{ width: `${(c.n / maxCat) * 100}%` }} />
                 </span>
-                <span className="text-right font-mono text-xs text-muted-foreground">{c.n}</span>
+                <span className="text-right font-mono text-xs tabular-nums text-muted-foreground">{c.n}</span>
               </li>
             ))}
           </ul>
+          )}
         </Card>
         <Card title="Content gaps to watch">
           <ul className="space-y-3 text-sm">
@@ -2112,11 +2439,13 @@ function AnalyticsTab({ tools, categories, gaId }: { tools: Tool[]; categories: 
 
 function SettingsTab({
   dirty,
-  tools,
-  categories,
+  auth,
+  onTab,
   onReset,
 }: {
   dirty: boolean
+  auth: { mode: 'supabase' | 'demo' | 'locked'; email: string | null; allowed: boolean }
+  onTab: (t: Tab) => void
   tools: Tool[]
   categories: Category[]
   onReset: () => void
@@ -2125,17 +2454,46 @@ function SettingsTab({
   const [accent, setAccent] = useState('Editorial Blue')
   const [admins, setAdmins] = useState<string[]>([DEMO_EMAIL])
   const [newAdmin, setNewAdmin] = useState('')
-  const [saved, setSaved] = useState(false)
+  const [savedNote, setSavedNote] = useState<string | null>(null)
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY)
+      if (!raw) return
+      const data = JSON.parse(raw)
+      if (typeof data.siteName === 'string') setSiteName(data.siteName)
+      if (typeof data.accent === 'string') setAccent(data.accent)
+      if (Array.isArray(data.admins) && data.admins.length > 0) setAdmins(data.admins)
+    } catch {
+      // unreadable demo settings: keep the defaults shown
+    }
+  }, [])
+
+  function flashSaved(note: string) {
+    setSavedNote(note)
+    if (savedTimer.current) clearTimeout(savedTimer.current)
+    savedTimer.current = setTimeout(() => setSavedNote(null), 3000)
+  }
+
+  function saveSettings(nextAdmins = admins) {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ siteName, accent, admins: nextAdmins }))
+      flashSaved('Saved in this browser (demo — not applied to the live site).')
+    } catch {
+      flashSaved('Could not save in this browser (storage may be full or blocked).')
+    }
+  }
 
   return (
     <div className="space-y-6">
-      <PageHead title="Settings" sub="Site identity, accent, admins and backups." />
+      <PageHead title="Settings" sub="Site identity, accent, admins and demo data." />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Site identity & defaults">
           <div className="space-y-4">
             <div>
               <label className={labelCls} htmlFor="set-name">Site name</label>
-              <input id="set-name" className={inputCls} value={siteName} onChange={(e) => setSiteName(e.target.value)} />
+              <input id="set-name" type="text" className={inputCls} value={siteName} onChange={(e) => setSiteName(e.target.value)} />
             </div>
             <div>
               <span className={labelCls}>Accent color</span>
@@ -2151,9 +2509,10 @@ function SettingsTab({
                   <button
                     key={name}
                     type="button"
+                    aria-pressed={accent === name}
                     onClick={() => setAccent(name)}
                     className={cn(
-                      'flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm transition-colors',
+                      'flex min-h-11 items-center gap-2 rounded-md border px-3 py-1.5 text-sm outline-none transition-colors focus-visible:ring-4 focus-visible:ring-brand/30 md:min-h-9',
                       accent === name ? 'border-foreground font-medium' : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
@@ -2162,63 +2521,86 @@ function SettingsTab({
                   </button>
                 ))}
               </div>
-              <p className="mt-2 text-sm text-muted-foreground">Demo only — the live accent stays Editorial Blue until the backend connects.</p>
+              <p className="mt-2 text-sm text-muted-foreground">Demo only — the live site name and accent stay as they are until the backend connects.</p>
             </div>
-            <button type="button" className={btnPrimary} onClick={() => setSaved(true)}>
-              {saved ? 'Saved (demo)' : 'Save settings'}
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" className={btnPrimary} onClick={() => saveSettings()}>
+                Save settings
+              </button>
+              <span aria-live="polite" className="text-sm text-muted-foreground">{savedNote}</span>
+            </div>
           </div>
         </Card>
 
         <div className="space-y-6">
-          <Card title={`Admin accounts (${admins.length})`}>
-            <ul className="space-y-2">
-              {admins.map((email) => (
-                <li key={email} className="flex items-center justify-between gap-3 rounded-md bg-muted px-4 py-3 text-sm">
-                  <span>
-                    <span className="font-medium">{email}</span>
-                    <span className="block text-xs text-muted-foreground">Owner</span>
-                  </span>
-                  {admins.length > 1 && (
-                    <button
-                      type="button"
-                      className="text-red-600 hover:underline dark:text-red-400"
-                      onClick={() => setAdmins(admins.filter((a) => a !== email))}
-                    >
-                      Remove
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <form
-              className="mt-3 flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const email = newAdmin.trim().toLowerCase()
-                if (email && !admins.includes(email)) setAdmins([...admins, email])
-                setNewAdmin('')
-              }}
-            >
-              <input className={inputCls} placeholder="Add admin email…" value={newAdmin} onChange={(e) => setNewAdmin(e.target.value)} aria-label="New admin email" />
-              <button type="submit" className={btnGhost}><Plus className="size-4" aria-hidden="true" /> Add</button>
-            </form>
-            <p className="mt-3 text-sm text-muted-foreground">Real admin access is enforced by Supabase Auth later.</p>
+          <Card title={auth.mode === 'supabase' ? 'Admin account' : `Admin accounts (${admins.length})`}>
+            {auth.mode === 'supabase' ? (
+              <>
+                <p className="rounded-md bg-muted px-4 py-3 text-sm">
+                  <span className="font-medium">{auth.email ?? 'Signed in with Google'}</span>
+                  <span className="block text-xs text-muted-foreground">Owner · Google login through Supabase</span>
+                </p>
+                <p className="mt-3 text-sm text-muted-foreground">
+                  Admin access is enforced by Supabase Auth and the server allowlist — it cannot be changed from this
+                  demo list.
+                </p>
+              </>
+            ) : (
+              <>
+                <ul className="space-y-2">
+                  {admins.map((email) => (
+                    <li key={email} className="flex items-center justify-between gap-3 rounded-md bg-muted px-4 py-3 text-sm">
+                      <span>
+                        <span className="font-medium">{email}</span>
+                        <span className="block text-xs text-muted-foreground">Owner (demo)</span>
+                      </span>
+                      {admins.length > 1 && (
+                        <button
+                          type="button"
+                          className="inline-flex min-h-11 items-center px-2 text-red-600 hover:underline dark:text-red-400 md:min-h-9"
+                          onClick={() => {
+                            if (!window.confirm(`Remove ${email} from the demo admin list?`)) return
+                            const next = admins.filter((a) => a !== email)
+                            setAdmins(next)
+                            saveSettings(next)
+                          }}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <form
+                  className="mt-3 flex gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const email = newAdmin.trim().toLowerCase()
+                    if (email && !admins.includes(email)) {
+                      const next = [...admins, email]
+                      setAdmins(next)
+                      saveSettings(next)
+                    }
+                    setNewAdmin('')
+                  }}
+                >
+                  <input type="email" className={inputCls} placeholder="Add admin email…" value={newAdmin} onChange={(e) => setNewAdmin(e.target.value)} aria-label="New admin email" />
+                  <button type="submit" className={btnGhost}><Plus className="size-4" aria-hidden="true" /> Add</button>
+                </form>
+                <p className="mt-3 text-sm text-muted-foreground">Demo list only — it grants no real access.</p>
+              </>
+            )}
           </Card>
 
           <Card title="Data & backups">
             <dl className="space-y-3 text-sm">
-              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Login</dt><dd className="font-medium">Demo (placeholder)</dd></div>
-              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Data source</dt><dd className="font-medium">Markdown files + this browser</dd></div>
-              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Next step</dt><dd className="font-medium">Supabase Auth + database</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Login</dt><dd className="font-medium">{auth.mode === 'supabase' ? 'Google login (Supabase)' : 'Demo login'}</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Data source</dt><dd className="font-medium">Site data + edits in this browser</dd></div>
+              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Next step</dt><dd className="font-medium">{auth.mode === 'supabase' ? 'Live data in Supabase (login is already live)' : 'Supabase login + database'}</dd></div>
             </dl>
             <div className="mt-5 flex flex-wrap gap-3">
-              <button
-                type="button"
-                className={btnGhost}
-                onClick={() => download('designindex-data.json', JSON.stringify({ tools, categories }, null, 2), 'application/json')}
-              >
-                <Download className="size-4" aria-hidden="true" /> Download full backup (JSON)
+              <button type="button" className={btnGhost} onClick={() => onTab('import-export')}>
+                <Download className="size-4" aria-hidden="true" /> Backups in Import / export
               </button>
               <button
                 type="button"
@@ -2241,7 +2623,18 @@ function SettingsTab({
   )
 }
 
-function AddToolTab({ categories, onAdd }: { categories: Category[]; onAdd: (t: Tool) => void }) {
+function AddToolTab({
+  categories,
+  existingSlugs,
+  onAdd,
+  onCancel,
+}: {
+  categories: Category[]
+  existingSlugs: Set<string>
+  onAdd: (t: Tool) => void
+  onCancel: () => void
+}) {
+  const [error, setError] = useState('')
   const blank: Tool = {
     slug: '',
     name: '',
@@ -2255,9 +2648,27 @@ function AddToolTab({ categories, onAdd }: { categories: Category[]; onAdd: (t: 
   }
   return (
     <div>
-      <PageHead title="Add Tool" sub="Add a new resource to the index." />
+      <PageHead title="Add tool" sub="Add a new resource to the index." />
       <Card>
-        <ToolForm tool={blank} categories={categories} onCancel={() => {}} onSave={(t) => onAdd({ ...t, slug: slugify(t.name) })} />
+        <ToolForm
+          tool={blank}
+          categories={categories}
+          onCancel={onCancel}
+          onSave={(t) => {
+            const slug = slugify(t.name)
+            if (!slug) {
+              setError('That name does not produce a usable slug. Try letters or numbers.')
+              return
+            }
+            if (existingSlugs.has(slug)) {
+              setError(`A tool with the slug "${slug}" already exists. Edit it in the Tools tab, or pick a different name.`)
+              return
+            }
+            setError('')
+            onAdd({ ...t, slug })
+          }}
+        />
+        {error && <p role="alert" className="mt-4 text-sm text-red-600 dark:text-red-400">{error}</p>}
         <p className="mt-4 text-sm text-muted-foreground">In demo mode the new tool appears in the Tools tab and Overview counts, saved in this browser.</p>
       </Card>
     </div>

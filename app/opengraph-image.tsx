@@ -48,7 +48,7 @@ export default function OpengraphImage() {
           Every tool a designer needs, in one index.
         </div>
         <div style={{ marginTop: '32px', fontSize: '30px', color: '#a1a1a1' }}>
-          1,383 tools · 28 categories · curated by hand
+          1,382 tools · 28 categories · curated by hand
         </div>
       </div>
     ),

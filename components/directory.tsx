@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 import { CategoryNav } from '@/components/category-nav'
 import { FilterBar, type SortOrder } from '@/components/filter-bar'
@@ -8,12 +8,77 @@ import { Hero } from '@/components/hero'
 import { SectionHeading } from '@/components/section-heading'
 import { focusToolSearch } from '@/components/site-header'
 import { ToolCard } from '@/components/tool-card'
-import { type Category, type PricingFilter, type Tool, isNew, matchesPricing } from '@/lib/types'
+import {
+  PRICING_VALUES,
+  type Category,
+  type PricingFilter,
+  type SlimTool,
+  type Tool,
+  isNew,
+  matchesPricing,
+} from '@/lib/types'
 
 type DirectoryProps = {
-  tools: Tool[]
+  index: SlimTool[]
   categories: Category[]
 }
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Category preview sections below the fold mount only as they approach the
+ * viewport, so the first paint carries ~24 cards instead of ~180 (and their
+ * favicons). The placeholder reserves roughly the section's height at each
+ * breakpoint so mounting does not shove the page around; the look once
+ * mounted is unchanged.
+ */
+function LazySection({
+  id,
+  eager,
+  children,
+}: {
+  id: string
+  eager: boolean
+  children: React.ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(eager)
+
+  useEffect(() => {
+    if (visible || !ref.current) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '1200px 0px' },
+    )
+    observer.observe(ref.current)
+    return () => observer.disconnect()
+  }, [visible])
+
+  if (visible) return <>{children}</>
+  return (
+    <div
+      ref={ref}
+      id={id}
+      aria-hidden="true"
+      className="min-h-[940px] sm:min-h-[510px] xl:min-h-[370px]"
+    />
+  )
+}
+
+// Layout effect on the client so a shared filtered link applies its filters
+// before first paint; plain effect on the server to avoid the SSR warning.
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 const PAGE_SIZE = 48
 const PREVIEW_SIZE = 6
@@ -27,17 +92,43 @@ function sortTools(tools: Tool[], sort: SortOrder) {
 
 const grid = 'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'
 
-export function Directory({ tools, categories }: DirectoryProps) {
+export function Directory({ index, categories }: DirectoryProps) {
+  // Decode the slim tuples once; object identity stays stable so memoized
+  // cards do not re-render on every keystroke.
+  const tools = useMemo<Tool[]>(
+    () =>
+      index.map(([slug, name, tagline, url, categoryIndex, pricingIndex, flags, addedDay]) => ({
+        slug,
+        name,
+        tagline: tagline ?? undefined,
+        url,
+        host: hostOf(url),
+        builtIn: (flags & 2) !== 0,
+        category: categories[categoryIndex]?.slug ?? '',
+        pricing: PRICING_VALUES[pricingIndex] ?? 'Free',
+        featured: (flags & 1) !== 0,
+        addedAt: new Date(addedDay * 86_400_000).toISOString(),
+      })),
+    [index, categories],
+  )
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<string | null>(null)
   const [pricing, setPricing] = useState<PricingFilter | null>(null)
   const [sort, setSort] = useState<SortOrder>('featured')
   const [visible, setVisible] = useState(PAGE_SIZE)
 
+  // Discrete filter changes (category, pricing, sort, clear) push a history
+  // entry so the back button restores the previous filter instead of leaving
+  // the page. Typing in search only replaces, so back is not buried under
+  // one entry per keystroke.
+  const pushNextRef = useRef(false)
+
   // Filters live in the URL (?category=&pricing=&q=&sort=) so views can be
-  // shared and the back button restores them. Read on mount and on popstate;
-  // the page itself stays static.
-  useEffect(() => {
+  // shared and the back button restores them. Read before first paint (the
+  // inline script in the root layout hides <main> until this runs when the
+  // URL carries filters, so a shared link never flashes the full home page)
+  // and again on popstate; the page itself stays static.
+  useIsomorphicLayoutEffect(() => {
     function readUrl() {
       const params = new URLSearchParams(window.location.search)
       const cat = params.get('category')
@@ -51,6 +142,7 @@ export function Directory({ tools, categories }: DirectoryProps) {
       if (params.get('focus') === 'search') focusToolSearch()
     }
     readUrl()
+    delete document.documentElement.dataset.pendingFilter
     window.addEventListener('popstate', readUrl)
     return () => window.removeEventListener('popstate', readUrl)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -64,8 +156,10 @@ export function Directory({ tools, categories }: DirectoryProps) {
     if (sort !== 'featured') params.set('sort', sort)
     const next = params.toString() ? `/?${params}${window.location.hash}` : `/${window.location.hash}`
     if (next !== window.location.pathname + window.location.search + window.location.hash) {
-      window.history.replaceState(null, '', next)
+      if (pushNextRef.current) window.history.pushState(null, '', next)
+      else window.history.replaceState(null, '', next)
     }
+    pushNextRef.current = false
   }, [category, pricing, query, sort])
 
   // "#latest" only exists while browsing; clear filters first so the
@@ -77,7 +171,10 @@ export function Directory({ tools, categories }: DirectoryProps) {
         setPricing(null)
         setQuery('')
         requestAnimationFrame(() =>
-          document.getElementById('latest')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+          document.getElementById('latest')?.scrollIntoView({
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+            block: 'start',
+          }),
         )
       }
     }
@@ -98,17 +195,30 @@ export function Directory({ tools, categories }: DirectoryProps) {
     return result
   }, [tools])
 
-  const normalizedQuery = query.trim().toLowerCase()
+  // Typing stays instant in the input; the (heavier) result list follows a
+  // deferred copy so a keystroke never blocks on filtering 1,300+ tools.
+  const deferredQuery = useDeferredValue(query)
+  const normalizedQuery = deferredQuery.trim().toLowerCase()
   const isBrowsing = !normalizedQuery && !category && !pricing
 
+  // Search haystacks are built once per catalogue, not rebuilt (and
+  // re-lowercased) for every tool on every keystroke.
+  const haystacks = useMemo(
+    () =>
+      tools.map((tool) =>
+        `${tool.name} ${tool.tagline ?? ''} ${tool.host} ${categoryNames[tool.category] ?? ''} ${categoryDescriptions[tool.category] ?? ''} ${tool.pricing}`.toLowerCase(),
+      ),
+    [tools, categoryNames, categoryDescriptions],
+  )
+
   const results = useMemo(() => {
-    const filtered = tools.filter((tool) => {
+    if (isBrowsing) return []
+    const words = normalizedQuery ? normalizedQuery.split(/\s+/) : []
+    const filtered = tools.filter((tool, i) => {
       if (category && tool.category !== category) return false
       if (pricing && !matchesPricing(tool.pricing, pricing)) return false
-      if (!normalizedQuery) return true
-      const haystack =
-        `${tool.name} ${tool.tagline ?? ''} ${tool.host} ${categoryNames[tool.category] ?? ''} ${categoryDescriptions[tool.category] ?? ''} ${tool.pricing}`.toLowerCase()
-      return normalizedQuery.split(/\s+/).every((word) => haystack.includes(word))
+      if (words.length === 0) return true
+      return words.every((word) => haystacks[i].includes(word))
     })
     const sorted = sortTools(filtered, sort)
     // A tool can sit in two categories (e.g. ColorZilla + its extension entry);
@@ -121,7 +231,7 @@ export function Directory({ tools, categories }: DirectoryProps) {
       seen.add(key)
       return true
     })
-  }, [tools, category, pricing, normalizedQuery, sort, categoryNames, categoryDescriptions])
+  }, [tools, category, pricing, normalizedQuery, sort, haystacks, isBrowsing])
 
   const byCategory = useMemo(() => {
     const map: Record<string, Tool[]> = {}
@@ -147,9 +257,17 @@ export function Directory({ tools, categories }: DirectoryProps) {
   )
 
   function selectCategory(slug: string | null) {
+    if (slug !== category) pushNextRef.current = true
     setCategory(slug)
     setVisible(PAGE_SIZE)
-    document.getElementById('browse')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // Instant, never animated: this is a many-times-a-day action, and the
+    // old 750ms smooth yank also produced the largest measured layout
+    // shift. Only scroll when the results are not already at the top.
+    const browse = document.getElementById('browse')
+    if (browse) {
+      const top = browse.getBoundingClientRect().top
+      if (top < 0 || top > 160) browse.scrollIntoView({ behavior: 'auto', block: 'start' })
+    }
   }
 
   function updateQuery(value: string) {
@@ -158,22 +276,42 @@ export function Directory({ tools, categories }: DirectoryProps) {
   }
 
   function updatePricing(value: PricingFilter | null) {
+    if (value !== pricing) pushNextRef.current = true
     setPricing(value)
     setVisible(PAGE_SIZE)
   }
 
+  function updateSort(value: SortOrder) {
+    if (value !== sort) pushNextRef.current = true
+    setSort(value)
+  }
+
   function resetFilters() {
+    pushNextRef.current = true
     setQuery('')
     setCategory(null)
     setPricing(null)
     setVisible(PAGE_SIZE)
   }
 
+  const [announcedCount, setAnnouncedCount] = useState('')
+  useEffect(() => {
+    if (isBrowsing) {
+      setAnnouncedCount('')
+      return
+    }
+    const timer = setTimeout(
+      () => setAnnouncedCount(`${results.length} ${results.length === 1 ? 'tool' : 'tools'} found`),
+      500,
+    )
+    return () => clearTimeout(timer)
+  }, [isBrowsing, results.length])
+
   const activeCategory = categories.find((c) => c.slug === category)
   const resultTitle = activeCategory
     ? activeCategory.name
     : normalizedQuery
-      ? `Results for “${query.trim()}”`
+      ? `Results for “${deferredQuery.trim()}”`
       : 'All tools'
 
   return (
@@ -187,7 +325,7 @@ export function Directory({ tools, categories }: DirectoryProps) {
       />
 
       <div className="mx-auto grid max-w-7xl gap-6 px-4 pb-20 pt-12 md:px-6 lg:grid-cols-[232px_1fr] lg:gap-12">
-        <aside id="categories" className="min-w-0 scroll-mt-24">
+        <aside id="categories" className="min-w-0">
           <CategoryNav
             categories={categories}
             counts={counts}
@@ -198,8 +336,11 @@ export function Directory({ tools, categories }: DirectoryProps) {
         </aside>
 
         <div className="flex min-w-0 flex-col gap-14">
-          <div id="browse" className="flex scroll-mt-24 flex-col gap-6">
-            <FilterBar pricing={pricing} onPricingChange={updatePricing} sort={sort} onSortChange={setSort} />
+          <p aria-live="polite" className="sr-only">
+            {announcedCount}
+          </p>
+          <div id="browse" className="flex flex-col gap-6">
+            <FilterBar pricing={pricing} onPricingChange={updatePricing} sort={sort} onSortChange={updateSort} />
 
             {isBrowsing ? (
               <section aria-labelledby="featured" className="flex flex-col gap-4">
@@ -228,7 +369,7 @@ export function Directory({ tools, categories }: DirectoryProps) {
                     <button
                       type="button"
                       onClick={resetFilters}
-                      className="h-8 shrink-0 rounded-md border px-3 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      className="h-8 shrink-0 rounded-md border px-3 text-sm text-muted-foreground transition-[color,background-color,transform] hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.97] pointer-coarse:h-10"
                     >
                       Clear filters
                     </button>
@@ -252,11 +393,11 @@ export function Directory({ tools, categories }: DirectoryProps) {
                         <button
                           type="button"
                           onClick={() => setVisible((v) => v + PAGE_SIZE)}
-                          className="h-10 rounded-md border bg-background px-4 text-sm font-medium transition-colors hover:bg-muted"
+                          className="h-10 rounded-md border bg-background px-4 text-sm font-medium transition-[color,background-color,transform] hover:bg-muted motion-safe:active:scale-[0.97] pointer-coarse:h-11"
                         >
                           Show more
                         </button>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-xs tabular-nums text-muted-foreground">
                           Showing {visible} of {results.length}
                         </p>
                       </div>
@@ -267,7 +408,7 @@ export function Directory({ tools, categories }: DirectoryProps) {
                     <p className="font-medium">Nothing matches yet.</p>
                     <p className="text-sm leading-relaxed text-muted-foreground">
                       Try a broader word, or{' '}
-                      <a href="#submit" className="text-brand underline-offset-4 hover:underline">
+                      <a href="#submit" className="text-brand-text underline-offset-4 hover:underline">
                         suggest the tool
                       </a>{' '}
                       you were looking for.
@@ -297,11 +438,12 @@ export function Directory({ tools, categories }: DirectoryProps) {
               </section>
               )}
 
-              {categories.map((cat) => {
+              {categories.map((cat, catIndex) => {
                 const inCategory = byCategory[cat.slug] ?? []
                 if (inCategory.length === 0) return null
                 return (
-                  <section key={cat.slug} aria-labelledby={`cat-${cat.slug}`} className="flex flex-col gap-4 [contain-intrinsic-size:auto_420px] [content-visibility:auto]">
+                  <LazySection key={cat.slug} id={`cat-${cat.slug}`} eager={catIndex < 2}>
+                  <section aria-labelledby={`cat-${cat.slug}`} className="flex flex-col gap-4 [contain-intrinsic-size:auto_420px] [content-visibility:auto]">
                     <SectionHeading
                       id={`cat-${cat.slug}`}
                       title={cat.name}
@@ -312,10 +454,10 @@ export function Directory({ tools, categories }: DirectoryProps) {
                           <button
                             type="button"
                             onClick={() => selectCategory(cat.slug)}
-                            className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                            className="group/viewall flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-sm font-medium text-foreground transition-[color,background-color,transform] hover:bg-muted motion-safe:active:scale-[0.97] pointer-coarse:h-10"
                           >
                             View all
-                            <ArrowRight className="size-4" aria-hidden="true" />
+                            <ArrowRight className="size-4 transition-transform duration-200 motion-safe:group-hover/viewall:translate-x-0.5" aria-hidden="true" />
                           </button>
                         ) : null
                       }
@@ -328,6 +470,7 @@ export function Directory({ tools, categories }: DirectoryProps) {
                       ))}
                     </ul>
                   </section>
+                  </LazySection>
                 )
               })}
             </>

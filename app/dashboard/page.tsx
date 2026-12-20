@@ -10,8 +10,11 @@ export const metadata: Metadata = {
 
 export default async function DashboardPage() {
   const [tools, categories] = await Promise.all([getTools(), getCategories()])
-  let auth: { mode: 'supabase' | 'demo'; email: string | null; allowed: boolean } = {
-    mode: 'demo',
+  // Demo mode is a local-dev convenience only. In production, missing
+  // Supabase env locks the dashboard instead of falling back to the demo
+  // login — Mohit's Google sign-in path (env present) is untouched.
+  let auth: { mode: 'supabase' | 'demo' | 'locked'; email: string | null; allowed: boolean } = {
+    mode: process.env.NODE_ENV === 'production' ? 'locked' : 'demo',
     email: null,
     allowed: false,
   }

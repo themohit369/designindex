@@ -1,5 +1,9 @@
 <svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
   <style>
+    /* Default (no colour-scheme match): dark tile, light mark — visible on
+       both light and dark browser chrome. */
+    .background { fill: black; }
+    .foreground { fill: white; }
     @media (prefers-color-scheme: light) {
       .background { fill: black; }
       .foreground { fill: white; }

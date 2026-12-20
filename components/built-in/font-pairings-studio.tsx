@@ -137,7 +137,7 @@ export function FontPairingsStudio() {
             <label
               key={p.heading}
               className={cn(
-                'flex cursor-pointer flex-col gap-2 rounded-lg border bg-card p-4 transition-colors hover:border-foreground/25 has-[:focus-visible]:ring-4 has-[:focus-visible]:ring-brand/20',
+                'flex cursor-pointer flex-col gap-2 rounded-lg border bg-card p-4 transition-[color,background-color,border-color,transform] hover:border-foreground/25 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand motion-safe:active:scale-[0.99]',
                 selected === index && 'border-brand',
               )}
             >

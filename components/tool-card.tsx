@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import Link from 'next/link'
 import type { Tool } from '@/lib/types'
@@ -18,7 +18,7 @@ export function Badge({ children, tone = 'gray' }: { children: React.ReactNode; 
     <span
       className={cn(
         'inline-flex h-5 items-center rounded-full px-2 text-xs font-medium',
-        tone === 'brand' ? 'bg-brand/12 text-brand' : 'bg-muted text-muted-foreground',
+        tone === 'brand' ? 'bg-brand/12 text-brand-text' : 'bg-muted text-muted-foreground',
       )}
     >
       {children}
@@ -41,7 +41,7 @@ export function ToolIcon({ tool, large, xl }: { tool: Tool; large: boolean; xl?:
       {tool.host && faviconState !== 'failed' && (
         // eslint-disable-next-line @next/next/no-img-element -- remote favicons from many domains
         <img
-          src={`https://www.google.com/s2/favicons?domain=${tool.host}&sz=64`}
+          src={`https://www.google.com/s2/favicons?domain=${tool.host}&sz=${xl ? 64 : 32}`}
           alt=""
           width={xl ? 32 : 20}
           height={xl ? 32 : 20}
@@ -60,7 +60,9 @@ export function ToolIcon({ tool, large, xl }: { tool: Tool; large: boolean; xl?:
   )
 }
 
-export function ToolCard({ tool, categoryName, isNew, size = 'default' }: ToolCardProps) {
+// Memoized: with ~180 cards on the home page, a search keystroke must not
+// re-render every card. Props are stable (decoded once in Directory).
+export const ToolCard = memo(function ToolCard({ tool, categoryName, isNew, size = 'default' }: ToolCardProps) {
   const large = size === 'large'
   const description = tool.tagline ?? tool.host
 
@@ -74,7 +76,7 @@ export function ToolCard({ tool, categoryName, isNew, size = 'default' }: ToolCa
             {isNew && <Badge tone="brand">New</Badge>}
           </h3>
           {description && (
-            <p className={cn('text-pretty text-sm leading-relaxed text-muted-foreground', !tool.tagline && 'truncate font-mono text-xs')}>
+            <p className={cn('line-clamp-2 text-pretty text-sm leading-relaxed text-muted-foreground', !tool.tagline && 'truncate font-mono text-xs')}>
               {description}
             </p>
           )}
@@ -86,16 +88,16 @@ export function ToolCard({ tool, categoryName, isNew, size = 'default' }: ToolCa
           {...(tool.builtIn ? {} : { target: '_blank', rel: 'noopener noreferrer' })}
           aria-label={tool.builtIn ? `Open ${tool.name}` : `Visit ${tool.name} website (opens in a new tab)`}
           title={tool.builtIn ? `Open ${tool.name}` : `Visit ${tool.host}`}
-          className="pointer-events-auto relative z-10 -m-1 shrink-0 rounded-md p-1 text-muted-foreground opacity-60 transition hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
+          className="pointer-events-auto relative z-10 -m-2 shrink-0 rounded-md p-2 text-muted-foreground opacity-60 transition-[color,background-color,opacity,transform] hover:bg-muted hover:text-foreground focus-visible:opacity-100 active:scale-90 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"
         >
-          <ArrowUpRight className="size-4" aria-hidden="true" />
+          <ArrowUpRight className="size-4 transition-transform duration-200 motion-safe:group-hover:-translate-y-0.5 motion-safe:group-hover:translate-x-0.5" aria-hidden="true" />
         </a>
       </div>
 
       <div className="mt-auto flex items-center justify-between gap-2">
         <Badge tone={tool.pricing === 'Open Source' ? 'brand' : 'gray'}>{tool.pricing}</Badge>
         {tool.builtIn ? (
-          <span className="text-xs font-medium text-brand">Try it free</span>
+          <span className="text-xs font-medium text-brand-text">Try it free</span>
         ) : (
           categoryName && <span className="truncate text-xs text-muted-foreground">{categoryName}</span>
         )}
@@ -108,7 +110,7 @@ export function ToolCard({ tool, categoryName, isNew, size = 'default' }: ToolCa
   return (
     <div
       className={cn(
-        'group relative flex h-full flex-col gap-4 rounded-lg border bg-card p-4 transition-colors',
+        'group relative flex h-full flex-col gap-4 rounded-lg border bg-card p-4 transition-[color,background-color,border-color,transform] duration-200 motion-safe:active:scale-[0.99]',
         'hover:border-foreground/25 hover:bg-muted/40',
         large && 'p-5',
         tool.builtIn && 'border-dashed',
@@ -116,10 +118,11 @@ export function ToolCard({ tool, categoryName, isNew, size = 'default' }: ToolCa
     >
       <Link
         href={`/tools/${tool.slug}`}
+        prefetch={false}
         aria-label={`${tool.name} details`}
-        className="absolute inset-0 rounded-lg focus-visible:border-brand focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand/20"
+        className="absolute inset-0 rounded-lg"
       />
       <div className="pointer-events-none flex h-full flex-col gap-4">{body}</div>
     </div>
   )
-}
+})

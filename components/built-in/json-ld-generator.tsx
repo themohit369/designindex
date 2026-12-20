@@ -118,8 +118,8 @@ export function JsonLdGenerator() {
               aria-selected={type === t}
               onClick={() => setType(t)}
               className={cn(
-                'h-7 rounded px-3 text-sm transition-colors',
-                type === t ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+                'h-8 rounded px-3 text-sm transition-[color,background-color,transform] motion-safe:active:scale-[0.97] pointer-coarse:h-9',
+                type === t ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
               )}
             >
               {t}
@@ -165,7 +165,7 @@ export function JsonLdGenerator() {
             <button
               type="button"
               onClick={() => setFaqs((prev) => [...prev, { question: '', answer: '' }])}
-              className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-dashed text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-dashed text-sm text-muted-foreground transition-[color,background-color,transform] hover:bg-muted hover:text-foreground motion-safe:active:scale-[0.98]"
             >
               <Plus className="size-4" aria-hidden="true" />
               Add question
@@ -204,7 +204,7 @@ export function JsonLdGenerator() {
             href="https://search.google.com/test/rich-results"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-brand underline-offset-4 hover:underline"
+            className="text-brand-text underline-offset-4 hover:underline"
           >
             Google&apos;s Rich Results Test
             <span className="sr-only">(opens in a new tab)</span>

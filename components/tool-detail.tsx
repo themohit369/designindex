@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import Link from 'next/link'
 import { Content } from 'v0-cms/react'
-import { BuiltInTool } from '@/components/built-in/built-in-tool'
+import { BuiltInWorkspace } from '@/components/built-in/built-in-workspace'
 import { Badge, ToolCard, ToolIcon } from '@/components/tool-card'
 import type { Category, Tool } from '@/lib/types'
 
@@ -23,14 +23,14 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
       <nav aria-label="Breadcrumb">
         <ol className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <li>
-            <Link href="/" className="inline-flex items-center gap-1.5 hover:text-foreground">
+            <Link href="/" className="-my-1.5 inline-flex items-center gap-1.5 py-1.5 hover:text-foreground">
               <ArrowLeft className="size-4" aria-hidden="true" />
               All tools
             </Link>
           </li>
           <li aria-hidden="true">/</li>
           <li>
-            <Link href={categoryHref} className="hover:text-foreground">
+            <Link href={categoryHref} className="-my-1.5 inline-block py-1.5 hover:text-foreground">
               {category?.name ?? tool.category}
             </Link>
           </li>
@@ -61,7 +61,7 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
         {tool.builtIn ? (
           <a
             href="#workspace"
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-sm font-medium text-background transition-opacity hover:opacity-90"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 motion-safe:active:scale-[0.97] pointer-coarse:h-11"
           >
             Open tool
           </a>
@@ -70,7 +70,7 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
             href={tool.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-sm font-medium text-background transition-opacity hover:opacity-90"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-md bg-foreground px-4 text-sm font-medium text-background transition-[opacity,transform] hover:opacity-90 motion-safe:active:scale-[0.97] pointer-coarse:h-11"
           >
             Visit {tool.host || 'website'}
             <ArrowUpRight className="size-4" aria-hidden="true" />
@@ -80,8 +80,11 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
       </header>
 
       {tool.builtIn && (
-        <section id="workspace" aria-label={tool.name} className="scroll-mt-24">
-          <BuiltInTool slug={tool.slug} />
+        <section id="workspace" aria-labelledby="workspace-heading">
+          <h2 id="workspace-heading" className="sr-only">
+            Try {tool.name}
+          </h2>
+          <BuiltInWorkspace slug={tool.slug} />
         </section>
       )}
 
@@ -93,7 +96,7 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
           {body ? (
             <Content
               markdown={body}
-              className="flex max-w-2xl flex-col gap-4 leading-relaxed text-muted-foreground [&_a]:text-brand [&_a]:underline-offset-4 hover:[&_a]:underline [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:pl-5"
+              className="flex max-w-2xl flex-col gap-4 leading-relaxed text-muted-foreground [&_a]:text-brand-text [&_a]:underline-offset-4 hover:[&_a]:underline [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:pl-5"
             />
           ) : (
             <div className="flex max-w-2xl flex-col gap-3 leading-relaxed text-muted-foreground">
@@ -121,7 +124,7 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
         <aside aria-label="Details" className="h-fit rounded-lg border">
           <dl className="flex flex-col divide-y text-sm">
             <DetailRow label="Category">
-              <Link href={categoryHref} className="hover:text-brand">
+              <Link href={categoryHref} className="hover:text-brand-text">
                 {category?.name ?? tool.category}
               </Link>
             </DetailRow>
@@ -130,7 +133,7 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
               {tool.builtIn ? (
                 'Runs on DesignIndex'
               ) : (
-                <a href={tool.url} target="_blank" rel="noopener noreferrer" className="truncate font-mono text-xs hover:text-brand">
+                <a href={tool.url} target="_blank" rel="noopener noreferrer" className="truncate font-mono text-xs hover:text-brand-text">
                   {tool.host}
                   <span className="sr-only">(opens in a new tab)</span>
                 </a>
@@ -148,9 +151,9 @@ export function ToolDetail({ tool, body, category, related, categoryCount }: Too
               <h2 id="related-heading" className="text-lg font-semibold tracking-tight leading-tight">
                 More in {category?.name ?? 'this category'}
               </h2>
-              <p className="text-sm text-muted-foreground">{categoryCount} tools in this category.</p>
+              <p className="text-sm tabular-nums text-muted-foreground">{categoryCount} tools in this category.</p>
             </div>
-            <Link href={categoryHref} className="shrink-0 text-sm font-medium hover:text-brand">
+            <Link href={categoryHref} className="-my-1.5 shrink-0 py-1.5 text-sm font-medium hover:text-brand-text">
               View all
             </Link>
           </div>

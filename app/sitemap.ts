@@ -1,7 +1,6 @@
 import type { MetadataRoute } from 'next'
 import { getTools } from '@/lib/cms'
-
-const baseUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://designindex.studio'
+import { SITE_URL as baseUrl } from '@/lib/site'
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const tools = await getTools()

@@ -36,3 +36,11 @@ export function matchesPricing(pricing: Pricing, filter: PricingFilter) {
 export function isNew(addedAt: string, now = Date.now()) {
   return now - new Date(addedAt).getTime() < 1000 * 60 * 60 * 24 * 14
 }
+
+// Slim home-page search index. The full Tool objects repeat ten keys, an ISO
+// date and a derivable host for every one of 1,300+ tools in the flight
+// payload; tuples with dictionary indexes cut that weight roughly in half.
+// [slug, name, tagline, url, categoryIndex, pricingIndex, flags, addedDay]
+// flags: 1 = featured, 2 = built-in. addedDay: days since the epoch (UTC).
+export const PRICING_VALUES = ['Free', 'Freemium', 'Paid', 'Free + Paid', 'Free Trial', 'Open Source'] as const
+export type SlimTool = [string, string, string | null, string, number, number, number, number]

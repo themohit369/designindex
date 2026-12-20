@@ -6,5 +6,5 @@ pricing: Paid
 featured: false
 addedAt: '2026-11-10'
 status: published
-tagline: 'Magazine on CSS, JavaScript, front-end, accessibility, UX and design'
+tagline: 'Books on front-end, UX and design from the Smashing Magazine team.'
 ---
