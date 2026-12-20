@@ -24,12 +24,12 @@ function savedTheme(): 'dark' | 'light' | null {
   return m ? (m[1] as 'dark' | 'light') : null
 }
 
-function applyTheme(dark: boolean, animate: boolean) {
+function applyTheme(dark: boolean) {
   const root = document.documentElement
-  if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    root.classList.add('theme-transition')
-    window.setTimeout(() => root.classList.remove('theme-transition'), 350)
-  }
+  // Instant swap, like Vercel/GitHub. Suppress every element's own
+  // transition for one frame so nothing trails behind the swap —
+  // the old global cross-fade over thousands of nodes felt laggy.
+  root.classList.add('no-theme-transition')
   root.classList.toggle('dark', dark)
   root.style.colorScheme = dark ? 'dark' : 'light'
   root.style.backgroundColor = dark ? '#0a0a0a' : '#ffffff'
@@ -37,6 +37,12 @@ function applyTheme(dark: boolean, animate: boolean) {
   document
     .querySelectorAll('meta[name="theme-color"]')
     .forEach((el) => el.setAttribute('content', color))
+  // Force the swap to paint with transitions off, then restore them
+  // so normal hover transitions work again.
+  void root.offsetHeight
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => root.classList.remove('no-theme-transition'))
+  })
 }
 
 function persistTheme(dark: boolean) {
@@ -58,7 +64,7 @@ export function ThemeToggle() {
     function onSystemChange(event: MediaQueryListEvent) {
       if (savedTheme()) return
       setDark(event.matches)
-      applyTheme(event.matches, true)
+      applyTheme(event.matches)
     }
     media.addEventListener('change', onSystemChange)
     // Keep open tabs in sync when the theme changes in another tab.
@@ -66,7 +72,7 @@ export function ThemeToggle() {
       if (event.key !== THEME_KEY) return
       const next = event.newValue === 'dark'
       setDark(next)
-      applyTheme(next, true)
+      applyTheme(next)
     }
     window.addEventListener('storage', onStorage)
     return () => {
@@ -77,7 +83,7 @@ export function ThemeToggle() {
   function toggle() {
     const next = !dark
     setDark(next)
-    applyTheme(next, true)
+    applyTheme(next)
     persistTheme(next)
   }
   return (

@@ -95,18 +95,17 @@
 }
 
 /*
-  Smooth theme switch: the toggle adds .theme-transition to <html> for
-  ~350ms, so colours cross-fade only on theme change — never on first
-  load, and normal hover transitions are untouched the rest of the time.
+  Theme switch is instant, like Vercel/GitHub: no cross-fade. The old
+  global transition animated every element on a 1,355-tool page and
+  felt laggy (background snapped, inherited text colour lagged,
+  borders stayed bright for a beat). applyTheme adds this class for
+  one frame so elements with their own hover transition-colors also
+  swap instantly instead of trailing behind.
 */
-@media (prefers-reduced-motion: no-preference) {
-  html.theme-transition *,
-  html.theme-transition *::before,
-  html.theme-transition *::after {
-    transition-property: background-color, border-color, color, fill, stroke, box-shadow;
-    transition-duration: 250ms;
-    transition-timing-function: ease;
-  }
+html.no-theme-transition *,
+html.no-theme-transition *::before,
+html.no-theme-transition *::after {
+  transition: none !important;
 }
 
 /*
