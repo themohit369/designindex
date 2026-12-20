@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { Command, Search, X } from 'lucide-react'
 import type { Category, CategoryGroup } from '@/lib/types'
 import { CATEGORY_GROUPS } from '@/lib/types'
@@ -24,29 +24,61 @@ function CornerMark({ className }: { className: string }) {
 
 export function Hero({ toolCount, categories, query, onQueryChange, onSelectCategory }: HeroProps) {
   const frameRef = useRef<HTMLDivElement>(null)
-  const frameRaf = useRef(0)
+  const glowRaf = useRef(0)
+  // Glow position eases toward the cursor (lerp) instead of snapping to it,
+  // so fast mouse moves glide rather than jitter. Direct CSS-var writes,
+  // no re-renders; the loop stops once settled to save CPU.
+  const glow = useRef({ x: 0, y: 0, tx: 0, ty: 0, active: false, primed: false })
 
-  // Track the cursor for the mesh glow. Writes CSS variables directly
-  // (no re-render), throttled to one update per animation frame. The
-  // overlay itself is pointer-events-none, so search/buttons stay clickable.
+  function runGlow() {
+    const frame = frameRef.current
+    const g = glow.current
+    if (!frame || !g.active) {
+      glowRaf.current = 0
+      return
+    }
+    g.x += (g.tx - g.x) * 0.14
+    g.y += (g.ty - g.y) * 0.14
+    frame.style.setProperty('--hero-x', `${g.x.toFixed(1)}px`)
+    frame.style.setProperty('--hero-y', `${g.y.toFixed(1)}px`)
+    if (Math.abs(g.tx - g.x) < 0.5 && Math.abs(g.ty - g.y) < 0.5) {
+      glowRaf.current = 0
+      return
+    }
+    glowRaf.current = requestAnimationFrame(runGlow)
+  }
+
   function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     if (event.pointerType !== 'mouse') return
     const frame = frameRef.current
     if (!frame) return
-    const { clientX, clientY } = event
-    cancelAnimationFrame(frameRaf.current)
-    frameRaf.current = requestAnimationFrame(() => {
-      const rect = frame.getBoundingClientRect()
-      frame.style.setProperty('--hero-x', `${clientX - rect.left}px`)
-      frame.style.setProperty('--hero-y', `${clientY - rect.top}px`)
-      frame.dataset.heroHover = 'true'
-    })
+    const rect = frame.getBoundingClientRect()
+    const g = glow.current
+    g.tx = event.clientX - rect.left
+    g.ty = event.clientY - rect.top
+    if (!g.primed) {
+      // First entry: start at the cursor so the glow fades in in place
+      // instead of flying in from a corner.
+      g.x = g.tx
+      g.y = g.ty
+      g.primed = true
+      frame.style.setProperty('--hero-x', `${g.x}px`)
+      frame.style.setProperty('--hero-y', `${g.y}px`)
+    }
+    g.active = true
+    frame.dataset.heroHover = 'true'
+    if (!glowRaf.current) glowRaf.current = requestAnimationFrame(runGlow)
   }
 
   function onPointerLeave() {
-    cancelAnimationFrame(frameRaf.current)
+    glow.current.active = false
+    glow.current.primed = false
+    cancelAnimationFrame(glowRaf.current)
+    glowRaf.current = 0
     if (frameRef.current) frameRef.current.dataset.heroHover = 'false'
   }
+
+  useEffect(() => () => cancelAnimationFrame(glowRaf.current), [])
 
   const firstByGroup = CATEGORY_GROUPS.map((group: CategoryGroup) => ({
     group,

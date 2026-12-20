@@ -116,19 +116,22 @@
 */
 .hero-mesh-glow {
   opacity: 0;
-  transition: opacity 300ms ease;
+  transition: opacity 400ms ease;
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--foreground) 32%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 32%, transparent) 1px, transparent 1px);
+    linear-gradient(to right, color-mix(in srgb, var(--foreground) 16%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 16%, transparent) 1px, transparent 1px);
   background-size: 64px 64px;
   mask-image: radial-gradient(
-    240px circle at var(--hero-x, 50%) var(--hero-y, 50%),
+    200px circle at var(--hero-x, 50%) var(--hero-y, 50%),
     black 0%,
     transparent 70%
   );
 }
 [data-hero-hover='true'] .hero-mesh-glow {
-  opacity: 1;
+  opacity: 0.55;
+}
+.dark [data-hero-hover='true'] .hero-mesh-glow {
+  opacity: 0.45;
 }
 @media (hover: none), (prefers-reduced-motion: reduce) {
   .hero-mesh-glow {
