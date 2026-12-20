@@ -6,6 +6,7 @@
   --font-sans: 'Geist', 'Geist Fallback', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono', 'Geist Mono Fallback', ui-monospace, monospace;
   --color-brand: var(--brand);
+  --color-brand-text: var(--brand-text);
   --color-brand-foreground: var(--brand-foreground);
   --color-ring: var(--ring);
   --color-input: var(--input);
@@ -32,6 +33,13 @@
   --radius-2xl: calc(var(--radius) * 2);
 }
 
+/* Strong ease-out for UI transitions: fast start, soft landing. The
+   built-in curves feel weak on press/hover feedback. */
+@theme {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 /*
   Vercel Geist palette: background-100, gray-100 (surface), gray-alpha-400 (border),
   gray-900 (secondary text), gray-1000 (text), blue-700 (brand).
@@ -53,6 +61,9 @@
   --accent: #f2f2f2;
   --accent-foreground: #171717;
   --brand: #006bff;
+  /* Brand blue darkened for small text on tinted/white surfaces:
+     #006bff on a 12% brand tint is 3.90:1, this is 5.27:1. */
+  --brand-text: #0057d9;
   --brand-foreground: #ffffff;
   --destructive: #da2f35;
   --border: #ebebeb;
@@ -78,6 +89,7 @@
   --accent: #1a1a1a;
   --accent-foreground: #ededed;
   --brand: #47a8ff;
+  --brand-text: #47a8ff;
   --brand-foreground: #0a0a0a;
   --destructive: #ff6166;
   --border: #2e2e2e;
@@ -92,6 +104,25 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Anchor jumps land below the sticky header. One place, instead of
+     scroll-mt on every target (the two add together if both are set). */
+  html {
+    scroll-padding-top: 6rem;
+  }
+  /* One focus indicator everywhere: a full-strength 2px ring (4.6:1
+     light, 7.8:1 dark) instead of the old 50%-alpha outline (2.1:1)
+     and per-component faint rings. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Shared filtered link: <main> stays hidden until the directory has
+   applied the URL filters, so the full home page never flashes first.
+   Set by the inline script in the root layout, removed on mount. */
+html[data-pending-filter] main {
+  visibility: hidden;
 }
 
 /*

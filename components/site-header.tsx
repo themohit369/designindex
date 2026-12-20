@@ -1,7 +1,27 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { Command, Moon, Search, Sun } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, ChevronDown, Command, Menu, Moon, Search, Sun, X } from 'lucide-react'
+import { CATEGORY_GROUPS } from '@/lib/types'
+import { cn } from '@/lib/utils'
+
+export type HeaderCategory = {
+  slug: string
+  name: string
+  group: string
+  count: number
+}
+
+export type HeaderLatestTool = {
+  slug: string
+  name: string
+  tagline?: string
+  host: string
+  categoryName: string
+  addedAt: string
+}
+
+type MenuId = 'browse' | 'new' | 'categories'
 
 export function focusToolSearch() {
   const input = document.getElementById('tool-search') as HTMLInputElement | null
@@ -98,20 +118,183 @@ export function ThemeToggle() {
   )
 }
 
-export function SiteHeader() {
+const BROWSE_GROUPS: Array<{
+  title: string
+  items: Array<{ label: string; href: string; description: string }>
+}> = [
+  {
+    title: 'Explore',
+    items: [
+      { label: 'All tools', href: '/#browse', description: 'Every tool in the index' },
+      { label: 'New this month', href: '/#latest', description: 'Fresh additions, last 30 days' },
+      { label: 'Featured', href: '/#featured', description: 'What our curators reach for' },
+      { label: 'Job boards', href: '/?category=job-portals#browse', description: 'Design and creative roles' },
+      { label: 'Submit a tool', href: '/#submit', description: 'Know one we missed?' },
+    ],
+  },
+  {
+    title: 'By pricing',
+    items: [
+      { label: 'Free', href: '/?pricing=Free#browse', description: 'No card, no catch' },
+      { label: 'Freemium', href: '/?pricing=Freemium#browse', description: 'Free tier, paid extras' },
+      { label: 'Paid', href: '/?pricing=Paid#browse', description: 'Worth paying for' },
+      { label: 'Open source', href: '/?pricing=Open%20Source#browse', description: 'Free as in freedom' },
+    ],
+  },
+  {
+    title: 'Built-in tools',
+    items: [
+      {
+        label: 'Font Pairings Studio',
+        href: '/tools/font-pairings-studio',
+        description: 'Pair typefaces side by side',
+      },
+      {
+        label: 'JSON-LD Schema Generator',
+        href: '/tools/json-ld-schema-generator',
+        description: 'Structured data, copy-ready',
+      },
+      {
+        label: 'SERP & OpenGraph Previewer',
+        href: '/tools/serp-and-opengraph-previewer',
+        description: 'See how links will look',
+      },
+    ],
+  },
+]
+
+function formatAdded(addedAt: string) {
+  return new Date(addedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
+
+function LatestToolItem({ tool, onNavigate }: { tool: HeaderLatestTool; onNavigate: () => void }) {
+  const [faviconFailed, setFaviconFailed] = useState(false)
+  return (
+    <a
+      href={`/tools/${tool.slug}`}
+      onClick={onNavigate}
+      className="flex items-start gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted"
+    >
+      <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-md border bg-background text-sm font-semibold">
+        {tool.host && !faviconFailed ? (
+          // eslint-disable-next-line @next/next/no-img-element -- remote favicons from many domains
+          <img
+            src={`https://www.google.com/s2/favicons?domain=${tool.host}&sz=64`}
+            alt=""
+            width={20}
+            height={20}
+            loading="lazy"
+            onError={() => setFaviconFailed(true)}
+            className="size-5"
+          />
+        ) : (
+          tool.name.charAt(0)
+        )}
+      </span>
+      <span className="min-w-0">
+        <span className="flex items-center gap-2">
+          <span className="truncate text-sm font-medium text-foreground">{tool.name}</span>
+          <span className="shrink-0 rounded-full border px-1.5 py-px text-[10px] font-medium leading-4 text-muted-foreground">
+            New
+          </span>
+        </span>
+        {tool.tagline && <span className="mt-0.5 block truncate text-sm text-muted-foreground">{tool.tagline}</span>}
+        <span className="mt-0.5 block text-xs text-muted-foreground">
+          {tool.categoryName} · {formatAdded(tool.addedAt)}
+        </span>
+      </span>
+    </a>
+  )
+}
+
+export function SiteHeader({
+  categories = [],
+  latest = [],
+  total = 0,
+}: {
+  categories?: HeaderCategory[]
+  latest?: HeaderLatestTool[]
+  total?: number
+}) {
+  const [openMenu, setOpenMenu] = useState<MenuId | null>(null)
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const [mobileSection, setMobileSection] = useState<MenuId | null>(null)
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const headerRef = useRef<HTMLElement>(null)
+  const buttonRefs = useRef<Partial<Record<MenuId, HTMLButtonElement | null>>>({})
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         focusToolSearch()
       }
+      if (event.key === 'Escape') {
+        setOpenMenu((current) => {
+          if (current) buttonRefs.current[current]?.focus()
+          return null
+        })
+        setMobileOpen(false)
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  // Close on scroll: the panel hangs under a sticky header, so scrolling
+  // the page with it open just leaves it floating over new content.
+  useEffect(() => {
+    if (!openMenu) return
+    const startY = window.scrollY
+    function onScroll() {
+      if (Math.abs(window.scrollY - startY) > 60) setOpenMenu(null)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [openMenu])
+
+  function clearTimers() {
+    if (openTimer.current) clearTimeout(openTimer.current)
+    if (closeTimer.current) clearTimeout(closeTimer.current)
+    openTimer.current = null
+    closeTimer.current = null
+  }
+
+  function scheduleOpen(menu: MenuId) {
+    clearTimers()
+    // Small intent delay so sweeping across the header does not flash
+    // panels; switching between open menus is instant.
+    if (openMenu) setOpenMenu(menu)
+    else openTimer.current = setTimeout(() => setOpenMenu(menu), 70)
+  }
+
+  function scheduleClose() {
+    clearTimers()
+    closeTimer.current = setTimeout(() => setOpenMenu(null), 160)
+  }
+
+  function closeNow() {
+    clearTimers()
+    setOpenMenu(null)
+    setMobileOpen(false)
+  }
+
+  const navItems: Array<{ id: MenuId; label: string }> = [
+    { id: 'browse', label: 'Browse' },
+    { id: 'new', label: 'New' },
+    { id: 'categories', label: 'Categories' },
+  ]
+
   return (
-    <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-md">
+    <header
+      ref={headerRef}
+      onMouseLeave={scheduleClose}
+      onBlur={(event) => {
+        if (!headerRef.current?.contains(event.relatedTarget as Node)) setOpenMenu(null)
+      }}
+      className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-md"
+    >
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 md:px-6">
         <div className="flex items-center gap-8">
           <a href="/" className="flex items-center gap-2 text-base font-semibold tracking-tight">
@@ -121,18 +304,32 @@ export function SiteHeader() {
             DesignIndex
           </a>
           <nav aria-label="Primary" className="hidden items-center gap-1 text-sm md:flex">
-            {[
-              ['Browse', '/#browse'],
-              ['New', '/#latest'],
-              ['Categories', '/#categories'],
-            ].map(([label, href]) => (
-              <a
-                key={href}
-                href={href}
-                className="rounded-md px-3 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            {navItems.map((item) => (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  buttonRefs.current[item.id] = el
+                }}
+                type="button"
+                aria-haspopup="true"
+                aria-expanded={openMenu === item.id}
+                onMouseEnter={() => scheduleOpen(item.id)}
+                onFocus={() => scheduleOpen(item.id)}
+                onClick={() => {
+                  clearTimers()
+                  setOpenMenu((current) => (current === item.id ? null : item.id))
+                }}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-3 py-1.5 transition-colors hover:bg-muted hover:text-foreground',
+                  openMenu === item.id ? 'bg-muted text-foreground' : 'text-muted-foreground',
+                )}
               >
-                {label}
-              </a>
+                {item.label}
+                <ChevronDown
+                  aria-hidden="true"
+                  className={cn('size-3.5 transition-transform duration-150', openMenu === item.id && 'rotate-180')}
+                />
+              </button>
             ))}
           </nav>
         </div>
@@ -158,8 +355,187 @@ export function SiteHeader() {
           >
             Submit a tool
           </a>
+          <button
+            type="button"
+            aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((value) => !value)}
+            className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+          >
+            {mobileOpen ? <X className="size-4" aria-hidden="true" /> : <Menu className="size-4" aria-hidden="true" />}
+          </button>
         </div>
       </div>
+
+      {/* Desktop mega menu panel */}
+      {openMenu && (
+        <div className="absolute inset-x-0 top-full hidden md:block" onMouseEnter={clearTimers}>
+          <div className="mx-auto max-w-7xl px-4 md:px-6">
+            <div className="mega-menu-panel mt-2 rounded-xl border bg-background p-6 shadow-lg shadow-black/5 dark:shadow-black/40">
+              {openMenu === 'categories' && (
+                <div className="grid grid-cols-5 gap-8">
+                  {CATEGORY_GROUPS.map((group) => {
+                    const items = categories.filter((c) => c.group === group)
+                    if (items.length === 0) return null
+                    return (
+                      <div key={group}>
+                        <p className="px-2.5 pb-2 text-xs font-medium text-foreground">{group}</p>
+                        <ul className="flex flex-col gap-0.5">
+                          {items.map((category) => (
+                            <li key={category.slug}>
+                              <a
+                                href={`/?category=${category.slug}#browse`}
+                                onClick={closeNow}
+                                className="flex h-8 items-center justify-between gap-2 rounded-md px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                              >
+                                <span className="truncate">{category.name}</span>
+                                <span className="font-mono text-xs tabular-nums">{category.count}</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {openMenu === 'browse' && (
+                <div className="grid grid-cols-3 gap-8">
+                  {BROWSE_GROUPS.map((group) => (
+                    <div key={group.title}>
+                      <p className="px-3 pb-2 text-xs font-medium text-foreground">{group.title}</p>
+                      <ul className="flex flex-col gap-0.5">
+                        {group.items.map((item) => (
+                          <li key={item.href}>
+                            <a
+                              href={item.href}
+                              onClick={closeNow}
+                              className="block rounded-lg px-3 py-2 transition-colors hover:bg-muted"
+                            >
+                              <span className="block text-sm font-medium text-foreground">{item.label}</span>
+                              <span className="mt-0.5 block text-sm text-muted-foreground">{item.description}</span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {openMenu === 'new' && (
+                <div>
+                  <div className="flex items-baseline justify-between px-3 pb-2">
+                    <p className="text-xs font-medium text-foreground">Latest additions</p>
+                    <p className="text-xs text-muted-foreground">{total.toLocaleString('en-US')} tools and counting</p>
+                  </div>
+                  <ul className="grid grid-cols-2 gap-x-4 gap-y-0.5">
+                    {latest.map((tool) => (
+                      <li key={tool.slug}>
+                        <LatestToolItem tool={tool} onNavigate={closeNow} />
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-4 border-t px-3 pt-4">
+                    <a
+                      href="/?sort=newest#browse"
+                      onClick={closeNow}
+                      className="inline-flex items-center gap-1 text-sm font-medium text-foreground transition-opacity hover:opacity-70"
+                    >
+                      View all new tools
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile menu */}
+      {mobileOpen && (
+        <div className="mega-menu-panel absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] overflow-y-auto border-b bg-background md:hidden">
+          <nav aria-label="Mobile" className="flex flex-col px-4 py-3">
+            {navItems.map((item) => (
+              <div key={item.id} className="border-b last:border-b-0">
+                <button
+                  type="button"
+                  aria-expanded={mobileSection === item.id}
+                  onClick={() => setMobileSection((current) => (current === item.id ? null : item.id))}
+                  className="flex h-11 w-full items-center justify-between text-sm font-medium"
+                >
+                  {item.label}
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={cn('size-4 text-muted-foreground transition-transform duration-150', mobileSection === item.id && 'rotate-180')}
+                  />
+                </button>
+
+                {mobileSection === 'browse' && item.id === 'browse' && (
+                  <ul className="flex flex-col pb-3">
+                    {BROWSE_GROUPS.flatMap((group) => group.items).map((link) => (
+                      <li key={link.href}>
+                        <a href={link.href} onClick={closeNow} className="flex h-9 items-center rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+                          {link.label}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {mobileSection === 'new' && item.id === 'new' && (
+                  <div className="pb-3">
+                    <ul className="flex flex-col">
+                      {latest.slice(0, 5).map((tool) => (
+                        <li key={tool.slug}>
+                          <LatestToolItem tool={tool} onNavigate={closeNow} />
+                        </li>
+                      ))}
+                    </ul>
+                    <a href="/?sort=newest#browse" onClick={closeNow} className="mt-2 inline-flex items-center gap-1 px-3 text-sm font-medium">
+                      View all new tools
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </a>
+                  </div>
+                )}
+
+                {mobileSection === 'categories' && item.id === 'categories' && (
+                  <div className="flex flex-col gap-4 pb-4">
+                    {CATEGORY_GROUPS.map((group) => {
+                      const items = categories.filter((c) => c.group === group)
+                      if (items.length === 0) return null
+                      return (
+                        <div key={group}>
+                          <p className="px-2 pb-1 text-xs font-medium">{group}</p>
+                          <ul className="flex flex-col">
+                            {items.map((category) => (
+                              <li key={category.slug}>
+                                <a
+                                  href={`/?category=${category.slug}#browse`}
+                                  onClick={closeNow}
+                                  className="flex h-9 items-center justify-between rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                  {category.name}
+                                  <span className="font-mono text-xs tabular-nums">{category.count}</span>
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            ))}
+            <a href="/#submit" onClick={closeNow} className="flex h-11 items-center text-sm font-medium">
+              Submit a tool
+            </a>
+          </nav>
+        </div>
+      )}
     </header>
   )
 }

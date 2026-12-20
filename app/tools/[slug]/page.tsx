@@ -1,13 +1,18 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { SiteFooter } from '@/components/site-footer'
-import { SiteHeader } from '@/components/site-header'
+import { SiteHeaderData } from '@/components/site-header-data'
 import { ToolDetail } from '@/components/tool-detail'
 import { getToolDetail, getTools } from '@/lib/cms'
+import { SITE_URL } from '@/lib/site'
 
 type PageProps = { params: Promise<{ slug: string }> }
 
 export const dynamicParams = false
+
+// Daily ISR: date-relative bits (New badges in related cards, footer year)
+// stay fresh without a redeploy, and pages still serve static from the CDN.
+export const revalidate = 86400
 
 export async function generateStaticParams() {
   const tools = await getTools()
@@ -26,8 +31,18 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     title: `${tool.name} — ${category?.name ?? 'Tools'} | DesignIndex`,
     description,
     alternates: { canonical: `/tools/${tool.slug}` },
-    openGraph: { title: tool.name, description, type: 'website' },
-    twitter: { card: 'summary_large_image' },
+    openGraph: {
+      title: tool.name,
+      description,
+      type: 'website',
+      url: `/tools/${tool.slug}`,
+      siteName: 'DesignIndex',
+      // Shared brand card (app/opengraph-image.tsx). Setting openGraph here
+      // overrides the file-convention image, so name it explicitly or
+      // shared tool links render with no preview image at all.
+      images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'DesignIndex — The curated toolbox for designers' }],
+    },
+    twitter: { card: 'summary_large_image', title: tool.name, description, images: ['/opengraph-image'] },
   }
 }
 
@@ -44,8 +59,8 @@ export default async function ToolPage({ params }: PageProps) {
     breadcrumb: {
       '@type': 'BreadcrumbList',
       itemListElement: [
-        { '@type': 'ListItem', position: 1, name: 'All tools', item: '/' },
-        { '@type': 'ListItem', position: 2, name: category?.name ?? tool.category, item: `/?category=${tool.category}` },
+        { '@type': 'ListItem', position: 1, name: 'All tools', item: SITE_URL },
+        { '@type': 'ListItem', position: 2, name: category?.name ?? tool.category, item: `${SITE_URL}/?category=${tool.category}` },
         { '@type': 'ListItem', position: 3, name: tool.name },
       ],
     },
@@ -54,8 +69,8 @@ export default async function ToolPage({ params }: PageProps) {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <SiteHeader />
-      <main>
+      <SiteHeaderData />
+      <main id="main" tabIndex={-1} className="focus:outline-none">
         <ToolDetail {...detail} />
       </main>
       <SiteFooter />

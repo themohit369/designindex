@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import { SiteFooter } from '@/components/site-footer'
-import { SiteHeader } from '@/components/site-header'
+import { SiteHeaderData } from '@/components/site-header-data'
 
 export const metadata: Metadata = {
   title: 'Privacy — DesignIndex',
@@ -38,8 +38,8 @@ const sections: Array<[string, string]> = [
 export default function PrivacyPage() {
   return (
     <>
-      <SiteHeader />
-      <main className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-12 md:px-6 md:py-16">
+      <SiteHeaderData />
+      <main id="main" tabIndex={-1} className="mx-auto flex max-w-3xl flex-col gap-8 px-4 py-12 focus:outline-none md:px-6 md:py-16">
         <h1 className="text-balance text-3xl font-semibold leading-tight tracking-tight md:text-4xl">Privacy</h1>
         <div className="flex flex-col gap-6">
           {sections.map(([title, body]) => (
