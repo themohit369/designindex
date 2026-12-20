@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, ChevronDown, Command, Menu, Moon, Search, Sun, X } from 'lucide-react'
 import { CATEGORY_GROUPS } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { SubmitToolButton } from '@/components/submit-tool'
 
 export type HeaderCategory = {
   slug: string
@@ -120,7 +121,7 @@ export function ThemeToggle() {
 
 const BROWSE_GROUPS: Array<{
   title: string
-  items: Array<{ label: string; href: string; description: string }>
+  items: Array<{ label: string; href: string; description: string; action?: 'submit' }>
 }> = [
   {
     title: 'Explore',
@@ -129,7 +130,7 @@ const BROWSE_GROUPS: Array<{
       { label: 'New this month', href: '/#latest', description: 'Fresh additions, last 30 days' },
       { label: 'Featured', href: '/#featured', description: 'What our curators reach for' },
       { label: 'Job boards', href: '/?category=job-portals#browse', description: 'Design and creative roles' },
-      { label: 'Submit a tool', href: '/#submit', description: 'Know one we missed?' },
+      { label: 'Submit a tool', href: '/#submit', description: 'Know one we missed?', action: 'submit' },
     ],
   },
   {
@@ -158,6 +159,21 @@ const BROWSE_GROUPS: Array<{
         label: 'SERP & OpenGraph Previewer',
         href: '/tools/serp-and-opengraph-previewer',
         description: 'See how links will look',
+      },
+      {
+        label: 'Color Palette Generator',
+        href: '/tools/color-palette-generator',
+        description: 'Palettes with one keypress',
+      },
+      {
+        label: 'Contrast Checker',
+        href: '/tools/contrast-checker',
+        description: 'WCAG ratios, fixed shades',
+      },
+      {
+        label: 'View all built-in tools',
+        href: '/?category=built-in-tools#browse',
+        description: '13 free tools, no sign-up',
       },
     ],
   },
@@ -242,6 +258,17 @@ export function SiteHeader({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  // Desktop nav takes over at lg; never leave the mobile panel open there.
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)')
+    function onChange(event: MediaQueryListEvent) {
+      if (event.matches) setMobileOpen(false)
+      else setOpenMenu(null)
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
   // Close on scroll: the panel hangs under a sticky header, so scrolling
   // the page with it open just leaves it floating over new content.
   useEffect(() => {
@@ -303,7 +330,7 @@ export function SiteHeader({
             </span>
             DesignIndex
           </a>
-          <nav aria-label="Primary" className="hidden items-center gap-1 text-sm md:flex">
+          <nav aria-label="Primary" className="hidden items-center gap-1 text-sm lg:flex">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -338,10 +365,10 @@ export function SiteHeader({
           <button
             type="button"
             onClick={focusToolSearch}
-            className="flex h-8 items-center gap-2 rounded-md border bg-background px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:w-56"
+            className="flex h-8 items-center gap-2 rounded-md border bg-background px-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:w-44 lg:w-56"
           >
             <Search className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">Search tools…</span>
+            <span className="hidden truncate whitespace-nowrap sm:inline">Search tools…</span>
             <span className="sr-only sm:hidden">Search tools</span>
             <kbd className="ml-auto hidden h-5 items-center gap-0.5 rounded border bg-muted px-1.5 font-sans text-xs sm:flex">
               <Command className="size-3" aria-hidden="true" />
@@ -349,18 +376,15 @@ export function SiteHeader({
             </kbd>
           </button>
           <ThemeToggle />
-          <a
-            href="/#submit"
-            className="hidden h-8 items-center rounded-md bg-foreground px-3 text-sm font-medium text-background transition-opacity hover:opacity-90 sm:flex"
-          >
+          <SubmitToolButton className="hidden h-8 items-center rounded-md bg-foreground px-3 text-sm font-medium text-background transition-opacity hover:opacity-90 sm:flex">
             Submit a tool
-          </a>
+          </SubmitToolButton>
           <button
             type="button"
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((value) => !value)}
-            className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+            className="grid size-8 shrink-0 place-items-center rounded-md border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
           >
             {mobileOpen ? <X className="size-4" aria-hidden="true" /> : <Menu className="size-4" aria-hidden="true" />}
           </button>
@@ -369,7 +393,7 @@ export function SiteHeader({
 
       {/* Desktop mega menu panel */}
       {openMenu && (
-        <div className="absolute inset-x-0 top-full hidden md:block" onMouseEnter={clearTimers}>
+        <div className="absolute inset-x-0 top-full hidden lg:block" onMouseEnter={clearTimers}>
           <div className="mx-auto max-w-7xl px-4 md:px-6">
             <div className="mega-menu-panel mt-2 rounded-xl border bg-background p-6 shadow-lg shadow-black/5 dark:shadow-black/40">
               {openMenu === 'categories' && (
@@ -408,14 +432,24 @@ export function SiteHeader({
                       <ul className="flex flex-col gap-0.5">
                         {group.items.map((item) => (
                           <li key={item.href}>
-                            <a
-                              href={item.href}
-                              onClick={closeNow}
-                              className="block rounded-lg px-3 py-2 transition-colors hover:bg-muted"
-                            >
-                              <span className="block text-sm font-medium text-foreground">{item.label}</span>
-                              <span className="mt-0.5 block text-sm text-muted-foreground">{item.description}</span>
-                            </a>
+                            {item.action === 'submit' ? (
+                              <SubmitToolButton
+                                onOpen={closeNow}
+                                className="block w-full rounded-lg px-3 py-2 text-left transition-colors hover:bg-muted"
+                              >
+                                <span className="block text-sm font-medium text-foreground">{item.label}</span>
+                                <span className="mt-0.5 block text-sm text-muted-foreground">{item.description}</span>
+                              </SubmitToolButton>
+                            ) : (
+                              <a
+                                href={item.href}
+                                onClick={closeNow}
+                                className="block rounded-lg px-3 py-2 transition-colors hover:bg-muted"
+                              >
+                                <span className="block text-sm font-medium text-foreground">{item.label}</span>
+                                <span className="mt-0.5 block text-sm text-muted-foreground">{item.description}</span>
+                              </a>
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -456,7 +490,7 @@ export function SiteHeader({
 
       {/* Mobile menu */}
       {mobileOpen && (
-        <div className="mega-menu-panel absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] overflow-y-auto border-b bg-background md:hidden">
+        <div className="mega-menu-panel absolute inset-x-0 top-full max-h-[calc(100dvh-4rem)] overflow-y-auto border-b bg-background lg:hidden">
           <nav aria-label="Mobile" className="flex flex-col px-4 py-3">
             {navItems.map((item) => (
               <div key={item.id} className="border-b last:border-b-0">
@@ -477,9 +511,18 @@ export function SiteHeader({
                   <ul className="flex flex-col pb-3">
                     {BROWSE_GROUPS.flatMap((group) => group.items).map((link) => (
                       <li key={link.href}>
-                        <a href={link.href} onClick={closeNow} className="flex h-9 items-center rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
-                          {link.label}
-                        </a>
+                        {link.action === 'submit' ? (
+                          <SubmitToolButton
+                            onOpen={closeNow}
+                            className="flex h-9 w-full items-center rounded-md px-2 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            {link.label}
+                          </SubmitToolButton>
+                        ) : (
+                          <a href={link.href} onClick={closeNow} className="flex h-9 items-center rounded-md px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+                            {link.label}
+                          </a>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -530,9 +573,9 @@ export function SiteHeader({
                 )}
               </div>
             ))}
-            <a href="/#submit" onClick={closeNow} className="flex h-11 items-center text-sm font-medium">
+            <SubmitToolButton onOpen={closeNow} className="flex h-11 items-center text-left text-sm font-medium">
               Submit a tool
-            </a>
+            </SubmitToolButton>
           </nav>
         </div>
       )}

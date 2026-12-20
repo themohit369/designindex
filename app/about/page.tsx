@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import { SiteFooter } from '@/components/site-footer'
+import { SubmitToolButton } from '@/components/submit-tool'
 import { SiteHeaderData } from '@/components/site-header-data'
 import { getDirectory } from '@/lib/cms'
 
@@ -30,29 +31,52 @@ export default async function AboutPage() {
             install, no account.
           </p>
           <p>
-            Three tools are built into DesignIndex itself and run free in your browser:{' '}
+            Thirteen tools are built into DesignIndex itself and run free in your browser:{' '}
             <a href="/tools/font-pairings-studio" className="text-brand-text underline-offset-4 hover:underline">
               Font Pairings Studio
-            </a>{' '}
-            for live heading and body combinations,{' '}
+            </a>{', '}
+            <a href="/tools/color-palette-generator" className="text-brand-text underline-offset-4 hover:underline">
+              Color Palette Generator
+            </a>{', '}
+            <a href="/tools/gradient-generator" className="text-brand-text underline-offset-4 hover:underline">
+              Gradient Generator
+            </a>{', '}
+            <a href="/tools/contrast-checker" className="text-brand-text underline-offset-4 hover:underline">
+              Contrast Checker
+            </a>{', '}
+            <a href="/tools/box-shadow-generator" className="text-brand-text underline-offset-4 hover:underline">
+              Box Shadow Generator
+            </a>{', '}
+            <a href="/tools/border-radius-generator" className="text-brand-text underline-offset-4 hover:underline">
+              Border Radius Generator
+            </a>{', '}
+            <a href="/tools/px-to-rem-converter" className="text-brand-text underline-offset-4 hover:underline">
+              PX to REM Converter
+            </a>{', '}
+            <a href="/tools/aspect-ratio-calculator" className="text-brand-text underline-offset-4 hover:underline">
+              Aspect Ratio Calculator
+            </a>{', '}
+            <a href="/tools/favicon-generator" className="text-brand-text underline-offset-4 hover:underline">
+              Favicon Generator
+            </a>{', '}
+            <a href="/tools/lorem-ipsum-generator" className="text-brand-text underline-offset-4 hover:underline">
+              Lorem Ipsum Generator
+            </a>{', '}
+            <a href="/tools/svg-to-jsx" className="text-brand-text underline-offset-4 hover:underline">
+              SVG to JSX Converter
+            </a>{', '}
             <a href="/tools/serp-and-opengraph-previewer" className="text-brand-text underline-offset-4 hover:underline">
               SERP &amp; OpenGraph Previewer
-            </a>{' '}
-            for search and social share cards, and{' '}
+            </a>{', and '}
             <a href="/tools/json-ld-schema-generator" className="text-brand-text underline-offset-4 hover:underline">
               JSON-LD Schema Generator
-            </a>{' '}
-            for structured data you can paste into your page.
+            </a>{'.'}
           </p>
           <p>
             Know a tool we missed?{' '}
-            <a
-              href="mailto:hello@designindex.studio?subject=Tool%20submission"
-              data-ga-event="submit_tool_click"
-              className="text-brand-text underline-offset-4 hover:underline"
-            >
-              Send us the link
-            </a>{' '}
+            <SubmitToolButton className="text-brand-text underline-offset-4 hover:underline">
+              Submit it here
+            </SubmitToolButton>{' '}
             and why designers will love it.
           </p>
         </div>

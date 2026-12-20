@@ -3,7 +3,7 @@
 import { useEffect, useState, type ComponentType } from 'react'
 
 // Built-in workspaces load with a plain dynamic import() inside an effect,
-// so their JS is fetched only on the three built-in tool pages. next/dynamic
+// so their JS is fetched only on the built-in tool pages. next/dynamic
 // was tried first, but its chunk still landed in every tool page's script
 // tags via the client-reference manifest — 1,379 pages paying for tools
 // they never render. Trade-off: the workspace is client-rendered (it is an
@@ -16,6 +16,25 @@ const LOADERS: Record<string, () => Promise<{ default: ComponentType }>> = {
     import('@/components/built-in/json-ld-generator').then((m) => ({ default: m.JsonLdGenerator })),
   'serp-and-opengraph-previewer': () =>
     import('@/components/built-in/serp-previewer').then((m) => ({ default: m.SerpPreviewer })),
+  'color-palette-generator': () =>
+    import('@/components/built-in/color-palette-generator').then((m) => ({ default: m.ColorPaletteGenerator })),
+  'gradient-generator': () =>
+    import('@/components/built-in/gradient-generator').then((m) => ({ default: m.GradientGenerator })),
+  'contrast-checker': () =>
+    import('@/components/built-in/contrast-checker').then((m) => ({ default: m.ContrastChecker })),
+  'box-shadow-generator': () =>
+    import('@/components/built-in/box-shadow-generator').then((m) => ({ default: m.BoxShadowGenerator })),
+  'border-radius-generator': () =>
+    import('@/components/built-in/border-radius-generator').then((m) => ({ default: m.BorderRadiusGenerator })),
+  'px-to-rem-converter': () =>
+    import('@/components/built-in/px-to-rem-converter').then((m) => ({ default: m.PxToRemConverter })),
+  'aspect-ratio-calculator': () =>
+    import('@/components/built-in/aspect-ratio-calculator').then((m) => ({ default: m.AspectRatioCalculator })),
+  'favicon-generator': () =>
+    import('@/components/built-in/favicon-generator').then((m) => ({ default: m.FaviconGenerator })),
+  'lorem-ipsum-generator': () =>
+    import('@/components/built-in/lorem-ipsum-generator').then((m) => ({ default: m.LoremIpsumGenerator })),
+  'svg-to-jsx': () => import('@/components/built-in/svg-to-jsx').then((m) => ({ default: m.SvgToJsx })),
 }
 
 export function BuiltInWorkspace({ slug }: { slug: string }) {

@@ -2,6 +2,8 @@ import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
 import { GoogleAnalytics } from '@/components/google-analytics'
+import { SubmitToolProvider } from '@/components/submit-tool'
+import { getCategories } from '@/lib/cms'
 import { SITE_URL } from '@/lib/site'
 import './globals.css'
 
@@ -11,13 +13,13 @@ const _geistMono = Geist_Mono({ subsets: ['latin'] })
 export const metadata: Metadata = {
   title: 'DesignIndex — The curated toolbox for designers',
   description:
-    'Over 1,382 hand-picked tools and resources for designers across 28 categories: design apps, AI, inspiration, UX, typography, color, icons, mockups, motion, web builders, SEO, learning and more.',
+    'Over 1,392 hand-picked tools and resources for designers across 28 categories: design apps, AI, inspiration, UX, typography, color, icons, mockups, motion, web builders, SEO, learning and more.',
   metadataBase: new URL(SITE_URL),
   alternates: { canonical: '/' },
   openGraph: {
     title: 'DesignIndex — The curated toolbox for designers',
     description:
-      'Over 1,382 hand-picked tools and resources for designers across 28 categories.',
+      'Over 1,392 hand-picked tools and resources for designers across 28 categories.',
     siteName: 'DesignIndex',
     type: 'website',
   },
@@ -43,11 +45,12 @@ export const viewport: Viewport = {
   ],
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  const categories = await getCategories()
   return (
     <html lang="en" className="bg-background" suppressHydrationWarning>
       <head>
@@ -83,7 +86,7 @@ export default function RootLayout({
         >
           Skip to content
         </a>
-        {children}
+        <SubmitToolProvider categories={categories}>{children}</SubmitToolProvider>
         {process.env.VERCEL === '1' && <Analytics />}
         <GoogleAnalytics />
       </body>

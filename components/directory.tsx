@@ -7,6 +7,7 @@ import { FilterBar, type SortOrder } from '@/components/filter-bar'
 import { Hero } from '@/components/hero'
 import { SectionHeading } from '@/components/section-heading'
 import { focusToolSearch } from '@/components/site-header'
+import { SubmitToolButton } from '@/components/submit-tool'
 import { ToolCard } from '@/components/tool-card'
 import {
   PRICING_VALUES,
@@ -408,9 +409,9 @@ export function Directory({ index, categories }: DirectoryProps) {
                     <p className="font-medium">Nothing matches yet.</p>
                     <p className="text-sm leading-relaxed text-muted-foreground">
                       Try a broader word, or{' '}
-                      <a href="#submit" className="text-brand-text underline-offset-4 hover:underline">
+                      <SubmitToolButton className="text-brand-text underline-offset-4 hover:underline">
                         suggest the tool
-                      </a>{' '}
+                      </SubmitToolButton>{' '}
                       you were looking for.
                     </p>
                   </div>

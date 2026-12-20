@@ -54,7 +54,7 @@ export function GoogleAnalytics() {
   }, [pathname])
 
   // Delegated click events: any link carrying data-ga-event reports that
-  // event (e.g. the footer's "Submit a tool" mailto -> submit_tool_click).
+  // event (e.g. the footer's "Submit a tool" button -> submit_tool_click).
   // The link itself is untouched; this only measures it.
   useEffect(() => {
     if (!GA_ID) return

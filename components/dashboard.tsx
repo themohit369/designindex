@@ -35,6 +35,7 @@ import { CATEGORY_GROUPS } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { createClient as createSupabaseClient, supabaseConfigured } from '@/lib/supabase/client'
 import { ThemeToggle } from '@/components/site-header'
+import { submissionToToolFile, type ToolSubmission } from '@/lib/submissions'
 
 // Demo dashboard in the site's own Geist design system. Login is a
 // placeholder (shown on the login card) and edits live in this browser's
@@ -263,6 +264,11 @@ export function Dashboard({
   const [categories, setCategories] = useState<Category[]>(initialCategories)
   const [posts, setPosts] = useState<BlogPost[]>(SEED_POSTS)
   const [submissions, setSubmissions] = useState<Submission[]>(SEED_SUBMISSIONS)
+  const [realSubmissions, setRealSubmissions] = useState<ToolSubmission[]>([])
+  const [submissionsMode, setSubmissionsMode] = useState<SubmissionsMode>(
+    auth.mode === 'supabase' && auth.allowed ? 'loading' : 'demo',
+  )
+  const [submissionsError, setSubmissionsError] = useState<string | null>(null)
   const [featuredOrder, setFeaturedOrder] = useState<string[]>(() =>
     initialTools.filter((t) => t.featured).map((t) => t.slug),
   )
@@ -366,7 +372,63 @@ export function Dashboard({
     persist({ tools: next, featuredOrder: nextOrder })
   }
 
-  const pending = submissions.filter((s) => s.status === 'Pending').length
+  async function loadRealSubmissions() {
+    if (!supabaseConfigured()) {
+      setSubmissionsMode('demo')
+      return
+    }
+    setSubmissionsMode((current) => (current === 'real' ? current : 'loading'))
+    const supabase = createSupabaseClient()
+    const { data, error } = await supabase
+      .from('tool_submissions')
+      .select('*')
+      .order('created_at', { ascending: false })
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205' || /tool_submissions/.test(error.message)) {
+        setSubmissionsMode('setup')
+      } else {
+        setSubmissionsMode('error')
+        setSubmissionsError('Could not load submissions from Supabase. Hit Refresh to try again.')
+      }
+      return
+    }
+    const rows = (data ?? []) as ToolSubmission[]
+    const rank = { pending: 0, approved: 1, rejected: 2 } as const
+    rows.sort((a, b) => rank[a.status] - rank[b.status] || b.created_at.localeCompare(a.created_at))
+    setRealSubmissions(rows)
+    setSubmissionsMode('real')
+    setSubmissionsError(null)
+  }
+
+  useEffect(() => {
+    if (auth.mode === 'supabase' && auth.allowed) void loadRealSubmissions()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once when admin is signed in
+  }, [auth.mode, auth.allowed])
+
+  async function reviewSubmission(id: string, status: 'approved' | 'rejected') {
+    const supabase = createSupabaseClient()
+    const reviewedAt = new Date().toISOString()
+    const { error } = await supabase
+      .from('tool_submissions')
+      .update({ status, reviewed_at: reviewedAt })
+      .eq('id', id)
+    if (error) throw error
+    setRealSubmissions((current) =>
+      current.map((s) => (s.id === id ? { ...s, status, reviewed_at: reviewedAt } : s)),
+    )
+  }
+
+  async function deleteSubmission(id: string) {
+    const supabase = createSupabaseClient()
+    const { error } = await supabase.from('tool_submissions').delete().eq('id', id)
+    if (error) throw error
+    setRealSubmissions((current) => current.filter((s) => s.id !== id))
+  }
+
+  const pending =
+    submissionsMode === 'real'
+      ? realSubmissions.filter((s) => s.status === 'pending').length
+      : submissions.filter((s) => s.status === 'Pending').length
   const broken = linkResults.filter((r) => r.status === 'Broken').length
 
   if (authed === null) return null
@@ -476,7 +538,9 @@ export function Dashboard({
               <span className="font-medium text-foreground">
                 {auth.mode === 'supabase' ? 'Google login on.' : 'Demo mode.'}
               </span>{' '}
-              Edits save in this browser only for now — live data connects through Supabase next.
+              {auth.mode === 'supabase'
+                ? 'Tool edits save in this browser only for now. Submissions are live from Supabase.'
+                : 'Tool edits save in this browser only for now.'}
             </span>
           </p>
 
@@ -526,7 +590,17 @@ export function Dashboard({
           {tab === 'media' && <MediaTab />}
           {tab === 'newsletter' && <NewsletterTab tools={tools} posts={posts} />}
           {tab === 'submissions' && (
-            <SubmissionsTab submissions={submissions} onChange={(next) => { setSubmissions(next); persist({ submissions: next }) }} />
+            <SubmissionsTab
+              mode={submissionsMode}
+              real={realSubmissions}
+              demo={submissions}
+              categories={categories}
+              error={submissionsError}
+              onDemoChange={(next) => { setSubmissions(next); persist({ submissions: next }) }}
+              onReview={reviewSubmission}
+              onDelete={deleteSubmission}
+              onRefresh={() => void loadRealSubmissions()}
+            />
           )}
           {tab === 'import-export' && (
             <ImportExportTab
@@ -1689,48 +1763,322 @@ function NewsletterTab({ tools, posts }: { tools: Tool[]; posts: BlogPost[] }) {
   )
 }
 
-function SubmissionsTab({ submissions, onChange }: { submissions: Submission[]; onChange: (s: Submission[]) => void }) {
+type SubmissionsMode = 'demo' | 'loading' | 'real' | 'setup' | 'error'
+
+function SubmissionsTab({
+  mode,
+  real,
+  demo,
+  categories,
+  error,
+  onDemoChange,
+  onReview,
+  onDelete,
+  onRefresh,
+}: {
+  mode: SubmissionsMode
+  real: ToolSubmission[]
+  demo: Submission[]
+  categories: Category[]
+  error: string | null
+  onDemoChange: (s: Submission[]) => void
+  onReview: (id: string, status: 'approved' | 'rejected') => Promise<void>
+  onDelete: (id: string) => Promise<void>
+  onRefresh: () => void
+}) {
+  const [filter, setFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all')
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const categoryName = (slug: string) => categories.find((c) => c.slug === slug)?.name ?? slug
+  const counts = {
+    all: real.length,
+    pending: real.filter((s) => s.status === 'pending').length,
+    approved: real.filter((s) => s.status === 'approved').length,
+    rejected: real.filter((s) => s.status === 'rejected').length,
+  }
+  const visible = real.filter((s) => filter === 'all' || s.status === filter)
+
+  async function review(id: string, status: 'approved' | 'rejected', name: string) {
+    if (status === 'rejected' && !window.confirm(`Reject the submission "${name}"?`)) return
+    setBusyId(id)
+    setActionError(null)
+    try {
+      await onReview(id, status)
+    } catch {
+      setActionError('Could not update that submission. Check your connection and try again.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function remove(id: string, name: string) {
+    if (!window.confirm(`Delete the submission "${name}" for good?`)) return
+    setBusyId(id)
+    setActionError(null)
+    try {
+      await onDelete(id)
+    } catch {
+      setActionError('Could not delete that submission. Check your connection and try again.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function copyToolFile(submission: ToolSubmission) {
+    const { content } = submissionToToolFile(submission)
+    try {
+      await navigator.clipboard.writeText(content)
+    } catch {
+      const area = document.createElement('textarea')
+      area.value = content
+      document.body.appendChild(area)
+      area.select()
+      document.execCommand('copy')
+      area.remove()
+    }
+    setCopiedId(submission.id)
+    setTimeout(() => setCopiedId(null), 2500)
+  }
+
+  function downloadToolFile(submission: ToolSubmission) {
+    const { filename, content } = submissionToToolFile(submission)
+    download(filename, content, 'text/markdown')
+  }
+
   return (
     <div className="space-y-4">
-      <PageHead title="Submissions" sub="Tools the community suggested through the site's Submit form." />
-      <div className="overflow-hidden rounded-lg border bg-card">
-        <ul className="divide-y">
-          {submissions.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{s.name}</p>
-                <p className="truncate font-mono text-xs text-muted-foreground">{s.url} · {s.category}</p>
-              </div>
-              <span className={cn('rounded-full px-2 py-0.5 text-xs font-medium', s.status === 'Pending' ? 'bg-brand/12 text-brand' : 'bg-muted text-muted-foreground')}>
-                {s.status}
-              </span>
-              {s.status === 'Pending' && (
-                <>
-                  <button type="button" className={btnPrimary} onClick={() => onChange(submissions.map((x) => (x.id === s.id ? { ...x, status: 'Approved' } : x)))}>Approve</button>
-                  <button
-                    type="button"
-                    className={btnGhost}
-                    onClick={() => {
-                      if (window.confirm(`Reject the submission "${s.name}"?`)) {
-                        onChange(submissions.map((x) => (x.id === s.id ? { ...x, status: 'Rejected' } : x)))
-                      }
-                    }}
-                  >
-                    Reject
-                  </button>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        {submissions.length === 0 && (
-          <p className="px-4 py-10 text-center text-sm text-muted-foreground">No submissions yet.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHead
+          title="Submissions"
+          sub="Tools people suggested through the site's Submit form. Nothing goes live until you approve it."
+        />
+        {mode !== 'demo' && (
+          <button type="button" className={btnGhost} onClick={onRefresh} disabled={mode === 'loading'}>
+            <RotateCcw className="size-4" aria-hidden="true" /> Refresh
+          </button>
         )}
-        <p className="border-t px-4 py-3 text-sm text-muted-foreground">Demo data — real submissions land here once Supabase is connected.</p>
       </div>
+
+      {mode === 'setup' && (
+        <div role="alert" className="rounded-lg border border-dashed bg-muted/40 px-4 py-4 text-sm leading-relaxed">
+          <p className="font-medium text-foreground">One setup step left: create the submissions table.</p>
+          <p className="mt-1 text-muted-foreground">
+            In Supabase, open the SQL Editor for this project, paste the SQL from{' '}
+            <span className="font-mono text-[13px] text-foreground">supabase/tool-submissions.sql</span> in the
+            repo, and run it once. Then hit Refresh here. Until then the public form shows a
+            &ldquo;not open yet&rdquo; message and no submissions can arrive.
+          </p>
+        </div>
+      )}
+
+      {mode === 'error' && (
+        <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+          {error ?? 'Could not load submissions.'}
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
+          {actionError}
+        </p>
+      )}
+
+      {mode === 'loading' && (
+        <p className="rounded-lg border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+          Loading submissions…
+        </p>
+      )}
+
+      {(mode === 'real' || mode === 'setup' || mode === 'error') && mode !== 'setup' && (
+        <>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter submissions">
+            {(
+              [
+                ['all', 'All'],
+                ['pending', 'Pending'],
+                ['approved', 'Approved'],
+                ['rejected', 'Rejected'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={filter === id}
+                onClick={() => setFilter(id)}
+                className={cn(
+                  'h-9 rounded-full border px-3 text-sm transition-colors',
+                  filter === id
+                    ? 'border-foreground bg-foreground font-medium text-background'
+                    : 'bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                {label} <span className="font-mono text-xs tabular-nums">{counts[id]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="overflow-hidden rounded-lg border bg-card">
+            <ul className="divide-y">
+              {visible.map((s) => (
+                <li key={s.id} className="flex flex-col gap-3 px-4 py-4">
+                  <div className="flex flex-wrap items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                        {s.name}
+                        <span
+                          className={cn(
+                            'rounded-full px-2 py-0.5 text-xs font-medium capitalize',
+                            s.status === 'pending'
+                              ? 'bg-brand/12 text-brand'
+                              : 'bg-muted text-muted-foreground',
+                          )}
+                        >
+                          {s.status}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">{s.tagline}</p>
+                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
+                        <a href={s.url} target="_blank" rel="noopener noreferrer" className="hover:text-foreground hover:underline">
+                          {s.url}
+                        </a>{' '}
+                        · {categoryName(s.category)} · {s.pricing} ·{' '}
+                        {new Date(s.created_at).toLocaleDateString('en-GB', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </p>
+                      {s.description && (
+                        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{s.description}</p>
+                      )}
+                      {(s.tags || s.submitter_email) && (
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {s.tags && <>Tags: {s.tags}</>}
+                          {s.tags && s.submitter_email && ' · '}
+                          {s.submitter_email && <>From: {s.submitter_email}</>}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {s.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            className={btnPrimary}
+                            disabled={busyId === s.id}
+                            onClick={() => review(s.id, 'approved', s.name)}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className={btnGhost}
+                            disabled={busyId === s.id}
+                            onClick={() => review(s.id, 'rejected', s.name)}
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {s.status === 'approved' && (
+                        <>
+                          <button type="button" className={btnGhost} onClick={() => copyToolFile(s)}>
+                            {copiedId === s.id ? 'Copied' : 'Copy as tool file'}
+                          </button>
+                          <button type="button" className={btnGhost} onClick={() => downloadToolFile(s)}>
+                            <Download className="size-4" aria-hidden="true" /> .md
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className={btnGhost}
+                        aria-label={`Delete submission ${s.name}`}
+                        disabled={busyId === s.id}
+                        onClick={() => remove(s.id, s.name)}
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                  {s.status === 'approved' && (
+                    <p className="text-xs text-muted-foreground">
+                      Approved is not live yet. Save the tool file as{' '}
+                      <span className="font-mono">.v0-cms/tools/{submissionToToolFile(s).filename}</span> and push
+                      to publish it.
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {visible.length === 0 && (
+              <p className="px-4 py-10 text-center text-sm text-muted-foreground">
+                {real.length === 0
+                  ? 'No submissions yet. New ones from the site form land here as pending.'
+                  : 'Nothing with this status.'}
+              </p>
+            )}
+          </div>
+        </>
+      )}
+
+      {mode === 'demo' && (
+        <div className="overflow-hidden rounded-lg border bg-card">
+          <ul className="divide-y">
+            {demo.map((s) => (
+              <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{s.name}</p>
+                  <p className="truncate font-mono text-xs text-muted-foreground">
+                    {s.url} · {s.category}
+                  </p>
+                </div>
+                <span
+                  className={cn(
+                    'rounded-full px-2 py-0.5 text-xs font-medium',
+                    s.status === 'Pending' ? 'bg-brand/12 text-brand' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {s.status}
+                </span>
+                {s.status === 'Pending' && (
+                  <>
+                    <button
+                      type="button"
+                      className={btnPrimary}
+                      onClick={() => onDemoChange(demo.map((x) => (x.id === s.id ? { ...x, status: 'Approved' } : x)))}
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      className={btnGhost}
+                      onClick={() => {
+                        if (window.confirm(`Reject the submission "${s.name}"?`)) {
+                          onDemoChange(demo.map((x) => (x.id === s.id ? { ...x, status: 'Rejected' } : x)))
+                        }
+                      }}
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+          {demo.length === 0 && (
+            <p className="px-4 py-10 text-center text-sm text-muted-foreground">No submissions yet.</p>
+          )}
+          <p className="border-t px-4 py-3 text-sm text-muted-foreground">
+            Demo mode — sign in with the admin Google account to see real submissions from the site form.
+          </p>
+        </div>
+      )}
     </div>
   )
 }
+
 
 function download(filename: string, content: string, type: string) {
   const blob = new Blob([content], { type })
