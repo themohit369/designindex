@@ -29,13 +29,13 @@ export function SiteFooter() {
 
         <section
           aria-labelledby="newsletter-title"
-          className="flex flex-col items-start justify-between gap-6 rounded-xl border p-8 md:flex-row md:items-center"
+          className="flex flex-col gap-5 border-t pt-10 md:flex-row md:items-center md:justify-between md:gap-10"
         >
-          <div className="flex flex-col gap-2">
-            <h2 id="newsletter-title" className="text-balance text-2xl font-semibold tracking-tight leading-tight">
+          <div className="flex flex-col gap-1">
+            <h2 id="newsletter-title" className="text-base font-semibold tracking-tight">
               Get the weekly DesignIndex
             </h2>
-            <p className="max-w-md leading-relaxed text-muted-foreground">
+            <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
               The best new design tools and resources, every week. No spam.
             </p>
           </div>

@@ -19,5 +19,10 @@ export function NewsletterForm() {
     container.appendChild(script)
   }, [])
 
-  return <div ref={containerRef} className="w-full max-w-md" />
+  return (
+    <div
+      ref={containerRef}
+      className="w-full max-w-sm shrink-0 [&_iframe]:block [&_iframe]:w-full"
+    />
+  )
 }
