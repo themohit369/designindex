@@ -1,5 +1,4 @@
 import { ArrowUpRight } from 'lucide-react'
-import { NewsletterForm } from '@/components/newsletter-form'
 
 export function SiteFooter() {
   return (
@@ -25,21 +24,6 @@ export function SiteFooter() {
             Submit a tool
             <ArrowUpRight className="size-4" aria-hidden="true" />
           </a>
-        </section>
-
-        <section
-          aria-labelledby="newsletter-title"
-          className="flex flex-col gap-5 border-t pt-10 md:flex-row md:items-center md:justify-between md:gap-10"
-        >
-          <div className="flex flex-col gap-1">
-            <h2 id="newsletter-title" className="text-base font-semibold tracking-tight">
-              Get the weekly DesignIndex
-            </h2>
-            <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-              The best new design tools and resources, every week. No spam.
-            </p>
-          </div>
-          <NewsletterForm />
         </section>
 
         <div className="flex flex-col justify-between gap-2 text-sm text-muted-foreground md:flex-row">
