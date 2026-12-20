@@ -100,7 +100,7 @@ export function Hero({ toolCount, categories, query, onQueryChange, onSelectCate
 
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-60 [background-image:linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] [background-size:64px_64px] [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_75%)]"
+          className="pointer-events-none absolute inset-0 opacity-60 [background-image:linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] [background-size:52px_52px] [background-position:center] [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_75%)]"
         />
         {/* Brighter mesh revealed around the cursor (see .hero-mesh-glow). */}
         <div aria-hidden="true" className="hero-mesh-glow pointer-events-none absolute inset-0" />

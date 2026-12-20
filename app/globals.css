@@ -117,9 +117,10 @@ html.no-theme-transition *::after {
   opacity: 0;
   transition: opacity 400ms ease;
   background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--foreground) 16%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 16%, transparent) 1px, transparent 1px);
-  background-size: 64px 64px;
+    linear-gradient(to right, color-mix(in srgb, var(--foreground) 22%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--foreground) 22%, transparent) 1px, transparent 1px);
+  background-size: 52px 52px;
+  background-position: center;
   mask-image: radial-gradient(
     200px circle at var(--hero-x, 50%) var(--hero-y, 50%),
     black 0%,
@@ -127,10 +128,10 @@ html.no-theme-transition *::after {
   );
 }
 [data-hero-hover='true'] .hero-mesh-glow {
-  opacity: 0.55;
+  opacity: 0.65;
 }
 .dark [data-hero-hover='true'] .hero-mesh-glow {
-  opacity: 0.45;
+  opacity: 0.55;
 }
 @media (hover: none), (prefers-reduced-motion: reduce) {
   .hero-mesh-glow {
@@ -142,5 +143,28 @@ html.no-theme-transition *::after {
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
+  }
+}
+
+/*
+  Header mega menu: quick fade + 4px settle, nothing more. The switch
+  itself stays instant-feeling; reduced motion gets no animation.
+*/
+@keyframes mega-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.mega-menu-panel {
+  animation: mega-menu-in 120ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mega-menu-panel {
+    animation: none;
   }
 }
