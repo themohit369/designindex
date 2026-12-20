@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef } from 'react'
 import { Command, Search, X } from 'lucide-react'
 import type { Category, CategoryGroup } from '@/lib/types'
 import { CATEGORY_GROUPS } from '@/lib/types'
@@ -22,6 +23,31 @@ function CornerMark({ className }: { className: string }) {
 }
 
 export function Hero({ toolCount, categories, query, onQueryChange, onSelectCategory }: HeroProps) {
+  const frameRef = useRef<HTMLDivElement>(null)
+  const frameRaf = useRef(0)
+
+  // Track the cursor for the mesh glow. Writes CSS variables directly
+  // (no re-render), throttled to one update per animation frame. The
+  // overlay itself is pointer-events-none, so search/buttons stay clickable.
+  function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.pointerType !== 'mouse') return
+    const frame = frameRef.current
+    if (!frame) return
+    const { clientX, clientY } = event
+    cancelAnimationFrame(frameRaf.current)
+    frameRaf.current = requestAnimationFrame(() => {
+      const rect = frame.getBoundingClientRect()
+      frame.style.setProperty('--hero-x', `${clientX - rect.left}px`)
+      frame.style.setProperty('--hero-y', `${clientY - rect.top}px`)
+      frame.dataset.heroHover = 'true'
+    })
+  }
+
+  function onPointerLeave() {
+    cancelAnimationFrame(frameRaf.current)
+    if (frameRef.current) frameRef.current.dataset.heroHover = 'false'
+  }
+
   const firstByGroup = CATEGORY_GROUPS.map((group: CategoryGroup) => ({
     group,
     items: categories.filter((c) => c.group === group).slice(0, 2),
@@ -29,7 +55,12 @@ export function Hero({ toolCount, categories, query, onQueryChange, onSelectCate
 
   return (
     <section className="mx-auto max-w-7xl px-4 pt-10 md:px-6 md:pt-16">
-      <div className="relative border">
+      <div
+        ref={frameRef}
+        onPointerMove={onPointerMove}
+        onPointerLeave={onPointerLeave}
+        className="relative border"
+      >
         <CornerMark className="-left-2 -top-2" />
         <CornerMark className="-right-2 -top-2" />
         <CornerMark className="-bottom-2 -left-2" />
@@ -39,6 +70,8 @@ export function Hero({ toolCount, categories, query, onQueryChange, onSelectCate
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 opacity-60 [background-image:linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] [background-size:64px_64px] [mask-image:radial-gradient(ellipse_at_center,black_20%,transparent_75%)]"
         />
+        {/* Brighter mesh revealed around the cursor (see .hero-mesh-glow). */}
+        <div aria-hidden="true" className="hero-mesh-glow pointer-events-none absolute inset-0" />
 
         <div className="relative flex flex-col items-center gap-6 px-5 py-14 text-center md:py-20">
           <p className="rounded-full border bg-background px-3 py-1 font-mono text-xs text-muted-foreground">

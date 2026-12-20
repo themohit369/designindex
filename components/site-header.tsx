@@ -13,18 +13,72 @@ export function focusToolSearch() {
   input.focus({ preventScroll: true })
 }
 
-function ThemeToggle() {
+const THEME_KEY = 'designindex-theme'
+
+function savedTheme(): 'dark' | 'light' | null {
+  try {
+    const t = localStorage.getItem(THEME_KEY)
+    if (t === 'dark' || t === 'light') return t
+  } catch {}
+  const m = document.cookie.match(/(?:^|; )designindex-theme=(dark|light)/)
+  return m ? (m[1] as 'dark' | 'light') : null
+}
+
+function applyTheme(dark: boolean, animate: boolean) {
+  const root = document.documentElement
+  if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    root.classList.add('theme-transition')
+    window.setTimeout(() => root.classList.remove('theme-transition'), 350)
+  }
+  root.classList.toggle('dark', dark)
+  root.style.colorScheme = dark ? 'dark' : 'light'
+  root.style.backgroundColor = dark ? '#0a0a0a' : '#ffffff'
+  const color = dark ? '#0a0a0a' : '#ffffff'
+  document
+    .querySelectorAll('meta[name="theme-color"]')
+    .forEach((el) => el.setAttribute('content', color))
+}
+
+function persistTheme(dark: boolean) {
+  const value = dark ? 'dark' : 'light'
+  try {
+    localStorage.setItem(THEME_KEY, value)
+  } catch {}
+  // Cookie backup (1 year): survives localStorage being cleared/blocked,
+  // and the pre-paint script in app/layout.tsx reads either store.
+  document.cookie = `${THEME_KEY}=${value}; path=/; max-age=31536000; SameSite=Lax`
+}
+
+export function ThemeToggle() {
   const [dark, setDark] = useState(false)
   useEffect(() => {
     setDark(document.documentElement.classList.contains('dark'))
+    // Follow the system only while the user has made no explicit choice.
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    function onSystemChange(event: MediaQueryListEvent) {
+      if (savedTheme()) return
+      setDark(event.matches)
+      applyTheme(event.matches, true)
+    }
+    media.addEventListener('change', onSystemChange)
+    // Keep open tabs in sync when the theme changes in another tab.
+    function onStorage(event: StorageEvent) {
+      if (event.key !== THEME_KEY) return
+      const next = event.newValue === 'dark'
+      setDark(next)
+      applyTheme(next, true)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      media.removeEventListener('change', onSystemChange)
+      window.removeEventListener('storage', onStorage)
+    }
   }, [])
   function toggle() {
     const next = !dark
     setDark(next)
-    document.documentElement.classList.toggle('dark', next)
-    try {
-      localStorage.setItem('designindex-theme', next ? 'dark' : 'light')
-    } catch {}
+    applyTheme(next, true)
+    persistTheme(next)
   }
   return (
     <button

@@ -34,6 +34,7 @@ import type { Category, Pricing, Tool } from '@/lib/types'
 import { CATEGORY_GROUPS } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { createClient as createSupabaseClient, supabaseConfigured } from '@/lib/supabase/client'
+import { ThemeToggle } from '@/components/site-header'
 
 // Demo dashboard in the site's own Geist design system. Login is a
 // placeholder (shown on the login card) and edits live in this browser's
@@ -264,6 +265,7 @@ export function Dashboard({
                 </span>
               )}
             </button>
+            <ThemeToggle />
             <button type="button" className={btnPrimary} onClick={() => setTab('add-tool')}>
               <Plus className="size-4" aria-hidden="true" /> Add tool
             </button>
@@ -424,7 +426,10 @@ function Login({
   const [error, setError] = useState('')
 
   return (
-    <div className="grid min-h-dvh place-items-center bg-background px-4">
+    <div className="relative grid min-h-dvh place-items-center bg-background px-4">
+      <div className="absolute right-4 top-4 md:right-6">
+        <ThemeToggle />
+      </div>
       <div className="w-full max-w-sm">
         <div className="mb-8 flex justify-center">
           <Logo />

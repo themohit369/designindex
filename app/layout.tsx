@@ -47,10 +47,17 @@ export default function RootLayout({
   return (
     <html lang="en" className="bg-background" suppressHydrationWarning>
       <head>
-        {/* Set the theme before first paint: saved choice, else system. */}
+        {/*
+          Set the theme before first paint: saved choice, else system.
+          The choice is stored in localStorage AND a cookie, and either one
+          restores it — so clearing site data in one store, or a browser
+          that drops localStorage, no longer resets the theme on refresh.
+          The inline background/color-scheme stop a white flash before the
+          stylesheet arrives (visible in dev, where CSS loads late).
+        */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var t=localStorage.getItem('designindex-theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.classList.add('dark')}catch(e){}`,
+            __html: `try{var t=localStorage.getItem('designindex-theme');if(t!=='dark'&&t!=='light'){var m=document.cookie.match(/(?:^|; )designindex-theme=(dark|light)/);t=m?m[1]:null;if(t)localStorage.setItem('designindex-theme',t)}var d=t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches;var r=document.documentElement;r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.backgroundColor=d?'#0a0a0a':'#ffffff';if(t){var c=d?'#0a0a0a':'#ffffff';document.querySelectorAll('meta[name="theme-color"]').forEach(function(el){el.setAttribute('content',c)})}}catch(e){}`,
           }}
         />
       </head>
